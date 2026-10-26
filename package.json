@@ -1,0 +1,25 @@
+{
+  "name": "frc11096-outreach",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local --ip 127.0.0.1 --port 8787 --var APP_ENV:development --var PUBLIC_ORIGIN:http://127.0.0.1:8787",
+    "db:local": "wrangler d1 migrations apply DB --local",
+    "types": "wrangler types --include-runtime false",
+    "check": "tsc --noEmit",
+    "build:worker": "esbuild src/index.ts --bundle --format=esm --platform=browser --outfile=dist/worker.js",
+    "test": "npm run build:worker && node --test tests/*.test.mjs",
+    "deploy:check": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "jose": "6.2.13"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261026.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261023.0-beta",
+    "typescript": "7.0.2",
+    "wrangler": "4.153.0"
+  }
+}

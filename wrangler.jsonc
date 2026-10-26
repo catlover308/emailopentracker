@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "frc11096-outreach",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-26",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "vars": {
+    "APP_ENV": "production",
+    "PUBLIC_ORIGIN": "https://outreach.frc11096.org",
+    "ALLOWED_DOMAIN": "frc11096.org"
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "frc11096-outreach",
+    // Replace with the ID from `wrangler d1 create frc11096-outreach`.
+    "database_id": "00000000-0000-0000-0000-000000000000",
+    "migrations_dir": "migrations"
+  }],
+  "triggers": { "crons": ["17 10 * * *"] },
+  "observability": { "enabled": true, "head_sampling_rate": 0.1 }
+}

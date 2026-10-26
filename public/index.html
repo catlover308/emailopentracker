@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Outreach · Team 11096</title>
+  <link rel="icon" href="/brand.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a href="/" class="brand"><img src="/brand.svg" alt="" width="38" height="38"><span>Outreach<small>TEAM 11096 · Δt</small></span></a>
+    <div class="nav-label">SPONSOR RELATIONS</div>
+    <nav aria-label="Main navigation">
+      <button class="nav-item selected" data-view="overview"><span aria-hidden="true">▦</span> Overview</button>
+      <button class="nav-item" data-view="followups"><span aria-hidden="true">◷</span> Follow-ups <span id="due-badge" class="nav-count">0</span></button>
+      <button class="nav-item" data-view="suppressions"><span aria-hidden="true">⊘</span> Do not contact</button>
+      <button class="nav-item" data-view="setup"><span aria-hidden="true">⚙</span> Workspace setup</button>
+    </nav>
+    <div class="sidebar-note"><span class="small-dot"></span> Built for conversations.<p>Compose in Gmail.<br>Keep the team in the loop.</p></div>
+    <div class="account"><span class="avatar">Δ</span><div>Team workspace<small id="account-email">Checking access…</small></div></div>
+  </aside>
+
+  <div class="shell">
+    <header class="topbar"><span>Team workspace <span class="slash">/</span> <span id="breadcrumb">Overview</span></span><div><span class="connection"><span class="small-dot"></span> Gmail add-on workflow</span><button id="refresh" class="icon-button" aria-label="Refresh activity">↻</button></div></header>
+    <main>
+      <div id="local-banner" class="local-banner" hidden>LOCAL PREVIEW <span>Gmail add-on not installed. No emails are sent by this application.</span><button id="demo">Try an example</button></div>
+      <div id="error" class="error" role="alert" hidden></div>
+
+      <section id="overview-view" class="view">
+        <div class="page-heading"><div><div class="eyebrow">RELATIONSHIPS, NOT READ RECEIPTS</div><h1>Every conversation counts.</h1><p>A shared view of your sponsor outreach, one email at a time.</p></div><a class="primary-button" href="https://mail.google.com/mail/u/0/#inbox?compose=new" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">＋</span> Compose in Gmail <span aria-hidden="true">↗</span></a></div>
+        <div class="metrics">
+          <article class="metric"><span>Active conversations</span><strong id="metric-active">0</strong><small>Marked sent by a team member</small></article>
+          <article class="metric"><span>Emails with open signals</span><strong id="metric-opens">0</strong><small>Includes image-proxy requests</small></article>
+          <article class="metric"><span>Emails with link activity</span><strong id="metric-clicks">0</strong><small>Known scanner requests excluded</small></article>
+          <article class="metric followup-metric"><span>Follow-ups due</span><strong id="metric-due">0</strong><small>A reason to pick up the conversation</small></article>
+        </div>
+        <div class="section-heading"><h2>Conversations</h2><span id="message-count" class="muted">0 messages</span></div>
+        <div class="table-panel">
+          <div class="table-toolbar"><div class="filters" role="group" aria-label="Filter conversations"><button class="filter active" data-filter="all">All messages</button><button class="filter" data-filter="active">Active</button><button class="filter" data-filter="prepared">Prepared</button><button class="filter" data-filter="replied">Replied</button><button class="filter" data-filter="archived">Archived</button></div><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Find a sponsor…" aria-label="Search messages"></label></div>
+          <div class="table-scroll"><table><thead><tr><th>Sponsor / recipient</th><th>Conversation</th><th>Status</th><th>Signals</th><th>Last activity</th><th></th></tr></thead><tbody id="messages"></tbody></table></div>
+          <div id="empty" class="empty"><div class="envelope" aria-hidden="true">✉</div><h3>Your first conversation starts in Gmail.</h3><p>Open a draft, add one sponsor recipient, and choose<br>“Track sponsor email” from the compose add-ons menu.</p><button class="text-button" data-view="setup">Set up the Gmail add-on <span aria-hidden="true">→</span></button></div>
+          <div class="table-footer"><span><span class="small-dot"></span> Team activity · Latest 500 records</span><span id="last-refreshed">Waiting for first refresh</span></div>
+        </div>
+        <div class="signal-note"><span class="note-icon" aria-hidden="true">i</span><p><strong>A signal is a starting point.</strong> Image proxies can load pixels, and security tools can follow links. These counts do not prove a person read your email. Native Gmail sending does not expose delivery or bounce confirmations to this app.</p></div>
+      </section>
+
+      <section id="followups-view" class="view" hidden><div class="page-heading"><div class="eyebrow">PICK UP THE CONVERSATION</div><h1>Follow-ups</h1><p>Dates set by the team. Recording a reply clears it from this queue.</p></div><div id="followups" class="followup-list"></div></section>
+      <section id="suppressions-view" class="view" hidden><div class="page-heading"><div class="eyebrow">SHARED TEAM RECORD</div><h1>Do not contact</h1><p>New tracking is blocked for these addresses. Existing tracking is disabled.</p></div><form id="suppression-form" class="suppression-form"><label>Email address<input name="recipient" type="email" required placeholder="contact@example.com"></label><label>Reason<input name="reason" required maxlength="300" placeholder="Asked us not to follow up"></label><button class="primary-button" type="submit">Add to list</button></form><div id="suppressions" class="simple-list"></div><p class="fine-print">This list applies to this tool. It cannot prevent someone from sending an ordinary email directly in Gmail.</p></section>
+      <section id="setup-view" class="view" hidden><div class="page-heading"><div class="eyebrow">GOOGLE WORKSPACE</div><h1>Gmail is still your desk.</h1><p>The sidebar adds tracking to the email you are already writing.</p></div>
+        <div class="setup-grid"><article class="setup-card"><span class="setup-number">01</span><h2>Connect the team workspace</h2><p>The service is designed for <code>outreach.frc11096.org</code>, hosted on Cloudflare Workers with a D1 database. Google Workspace identity protects team records; recipient tracking endpoints remain public.</p><p>Installation requires a Google Apps Script project and a private Workspace add-on deployment. Source and instructions are included in the repository.</p></article><article class="setup-card"><span class="setup-number">02</span><h2>Prepare a draft in Gmail</h2><p>Add exactly one To recipient. Open the compose add-ons menu, choose “Track sponsor email,” and give the conversation a label.</p><p>Insert the transparent pixel once. Insert tracked links at the cursor using ordinary visible link text. Existing links are not automatically rewritten.</p></article><article class="setup-card"><span class="setup-number">03</span><h2>Send, then activate</h2><p>Use Gmail’s normal Send button. Open the add-on home screen and choose “I sent this in Gmail.” Draft image requests are excluded until you activate tracking.</p><p>The sent status is your confirmation. This add-on does not read Sent Mail or watch for replies; record replies and follow-up dates here.</p></article><article class="setup-card"><span class="setup-number">＋</span><h2>SMTP2GO, when you need it</h2><p>An authenticated webhook receiver supports delivery, bounce, complaint, unsubscribe, open, and click events for messages carried by SMTP2GO.</p><p>Those events are imported as separate SMTP2GO records. Native Gmail mail does not acquire SMTP2GO delivery reporting just because it contains our pixel. Relaying Workspace mail is a separate admin configuration.</p></article></div>
+        <div class="signal-note"><span class="note-icon" aria-hidden="true">i</span><p>No mailbox passwords, message bodies, raw IP addresses, or raw user agents are stored. Metadata and events are retained for 180 days. The do-not-contact list persists so old opt-outs are not forgotten.</p></div>
+      </section>
+      <footer class="footer"><span>Δt · FIRST Robotics Competition · Team 11096</span><span>Small signals. Real relationships.</span></footer>
+    </main>
+  </div>
+
+  <dialog id="detail-dialog"><div class="dialog-header"><span class="eyebrow">CONVERSATION DETAILS</span><button id="close-detail" class="icon-button" aria-label="Close details">×</button></div><div id="detail-content"></div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
