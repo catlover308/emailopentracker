@@ -1,8 +1,8 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { HttpError } from './core';
 
-// Bindings and public variables come from `wrangler types`; only optional
-// production secrets are added here, because they are never stored in config.
+// Generated bindings supply public production identifiers. Optional fields also
+// support isolated test environments; the webhook credential is secret-only.
 export type RuntimeEnv = { [K in keyof Env]: Env[K] extends string ? string : Env[K] } & {
   GOOGLE_ADDON_AUDIENCE?: string;
   ACCESS_TEAM_DOMAIN?: string;

@@ -163,6 +163,7 @@ $('#demo').addEventListener('click', async () => {
 try {
   state.user = await api('/api/me');
   $('#account-email').textContent = state.user.email;
+  $('#compose-gmail').href = `https://mail.google.com/mail/?authuser=${encodeURIComponent(state.user.email)}#inbox?compose=new`;
   $('#local-banner').hidden = !state.user.local;
   await refresh();
 } catch (error) { showError(error); $('#account-email').textContent = 'Sign-in required'; }

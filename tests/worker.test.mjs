@@ -45,6 +45,10 @@ test('production and non-loopback hosts fail closed without verified identity',a
   assert.equal(response.status,401);
   const spoof=await mf.dispatchFetch('https://outreach.frc11096.org/api/messages',{headers:{'Cf-Access-Authenticated-User-Email':'admin@frc11096.org'}});
   assert.equal(spoof.status,401);
+  const root = await mf.dispatchFetch('https://outreach.frc11096.org/', {redirect:'manual'});
+  assert.equal(root.status,302);
+  assert.equal(root.headers.get('location'),'/team/');
+  assert.equal((await mf.dispatchFetch('https://outreach.frc11096.org/team/')).status,401);
 });
 test('Google add-on identity checks signature, audience, issuer, domain, verification and expiry',async()=>{
   const claims={email:'brycel@frc11096.org',email_verified:true,hd:'frc11096.org',sub:'test-user'};
@@ -150,8 +154,12 @@ test('opt-out GET is inert; POST persists suppression and stops tracking',async(
   const message=await create({recipient:'optout@example.com'}); const id=message.message.id;
   await request(`/api/messages/${id}`,'PATCH',{status:'active'});
   const path=new URL(message.unsubscribeUrl).pathname;
-  assert.equal((await request(path)).status,200);
+  const preferencePage = await request(path);
+  assert.equal(preferencePage.status,200);
+  assert.equal(preferencePage.headers.get('referrer-policy'),'same-origin');
   assert.equal(await db.prepare('SELECT 1 FROM suppressions WHERE recipient=?').bind('optout@example.com').first(),null);
+  assert.equal((await request(path,'POST',{}, {Origin:'https://evil.example'})).status,403);
+  assert.equal((await request(path,'POST',{}, {Origin:'null'})).status,403);
   assert.equal((await request(path,'POST',{})).status,200);
   await request(pixelPath(message)); await flush();
   assert.equal((await detail(id)).message.opens,0);

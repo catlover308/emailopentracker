@@ -1,11 +1,13 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "frc11096-outreach",
+  "account_id": "b4d503dba50556b81a6ed8a7d2f68972",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-26",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
+  "routes": [{"pattern": "outreach.frc11096.org", "custom_domain": true}],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
@@ -14,13 +16,15 @@
   "vars": {
     "APP_ENV": "production",
     "PUBLIC_ORIGIN": "https://outreach.frc11096.org",
-    "ALLOWED_DOMAIN": "frc11096.org"
+    "ALLOWED_DOMAIN": "frc11096.org",
+    "GOOGLE_ADDON_AUDIENCE": "996944325479-dr0tl16b2pmjh2j2arbaitrjel71u5cm.apps.googleusercontent.com",
+    "ACCESS_TEAM_DOMAIN": "brycel.cloudflareaccess.com",
+    "ACCESS_AUD": "4558c5808eeed88385e5ab7db12d19bd190a5f03b1a37636cacc1955b3a780b3"
   },
   "d1_databases": [{
     "binding": "DB",
     "database_name": "frc11096-outreach",
-    // Replace with the ID from `wrangler d1 create frc11096-outreach`.
-    "database_id": "00000000-0000-0000-0000-000000000000",
+    "database_id": "68a93fad-ce22-4457-b82e-7f3c908f40b5",
     "migrations_dir": "migrations"
   }],
   "triggers": { "crons": ["17 10 * * *"] },

@@ -20,3 +20,40 @@ test('manifest avoids mailbox-wide, standalone send, draft-read and offline scop
   assert.equal(manifest.addOns.gmail.composeTrigger.draftAccess,'METADATA');
   assert.doesNotMatch(code,/GmailApp\.(sendEmail|getInboxThreads|getDrafts)|users\.messages\.send/);
 });
+test('combined insertion keeps the link, pixel and optional opt-out on one explicit message ID',()=>{
+  const c=context();
+  const calls=[];
+  c.api_=(method,path,data)=>{
+    calls.push({method,path,data});
+    if(method==='get') return {message:{id:'draft-id',recipient:'test@example.com',company:'Test',subject:'Test'}};
+    if(path==='/api/messages') return {pixelHtml:'<img src="https://example.com/i/pixel.gif">',unsubscribeUrl:'https://example.com/u/preference'};
+    return {html:'<a href="https://example.com/l/link">Packet</a>'};
+  };
+  c.CardService={UpdateDraftBodyType:{INSERT_AT_END:'end'}};
+  c.draftInsert_=(html,type)=>({html,type});
+  const event={gmail:{toRecipients:['test@example.com']},commonEventObject:{parameters:{id:'draft-id',recipient:'test@example.com'},formInputs:{
+    linkLabel:{stringInputs:{value:['Packet']}},linkUrl:{stringInputs:{value:['https://example.com/packet']}},includeOptOut:{stringInputs:{value:['yes']}}
+  }}};
+  const result=c.insertTrackedBlock(event);
+  assert.match(result.html,/<a.*Packet<\/a><img/);
+  assert.match(result.html,/Email preferences/);
+  assert.equal(result.type,'end');
+  assert.equal(calls.find(call=>call.path==='/api/messages').data.id,'draft-id');
+  assert.equal(calls.find(call=>call.path.endsWith('/links')).path,'/api/messages/draft-id/links');
+  event.gmail.toRecipients=['changed@example.com'];
+  assert.throws(()=>c.insertTrackedBlock(event),/recipient changed/);
+});
+test('resuming a prepared draft never creates a new record and rejects sent records',()=>{
+  const c=context(); const calls=[];
+  let message={id:'same-id',recipient:'test@example.com',status:'prepared',tracking_enabled:1};
+  c.api_=(method,path)=>{calls.push({method,path});return {message};};
+  c.trackingCard_=result=>result;
+  c.notification_=error=>({error});
+  c.CardService={newActionResponseBuilder:()=>({setNavigation(value){this.navigation=value;return this;},build(){return this;}}),newNavigation:()=>({pushCard(value){this.card=value;return this;}})};
+  const event={gmail:{toRecipients:['test@example.com']},commonEventObject:{parameters:{id:'same-id',recipient:'test@example.com'}}};
+  const result=c.resumeTracking(event);
+  assert.equal(result.navigation.card.message.id,'same-id');
+  assert.deepEqual(calls,[{method:'get',path:'/api/messages/same-id'}]);
+  message={...message,status:'active'};
+  assert.match(c.resumeTracking(event).error,/no longer available/);
+});

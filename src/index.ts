@@ -19,7 +19,7 @@ export default {
     }
     const headers = new Headers(response.headers);
     headers.set('X-Content-Type-Options', 'nosniff');
-    headers.set('Referrer-Policy', 'no-referrer');
+    if (!headers.has('Referrer-Policy')) headers.set('Referrer-Policy', 'no-referrer');
     headers.set('X-Frame-Options', 'DENY');
     headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -66,6 +66,9 @@ async function route(request: Request, env: RuntimeEnv, ctx: ExecutionContext): 
     return receiveWebhook(await readJson(request), env);
   }
   if (['/brand.svg', '/brand.png'].includes(path) && request.method === 'GET') return env.ASSETS.fetch(request);
+  if (['/', '/team'].includes(path) && ['GET', 'HEAD'].includes(request.method)) {
+    return new Response(null, {status: 302, headers: {'Location': '/team/', 'Cache-Control': 'no-store'}});
+  }
   if (path.startsWith('/api/')) {
     const user = await authenticate(request, env);
     if (!['GET', 'HEAD'].includes(request.method) && user.kind !== 'addon') {
@@ -111,7 +114,9 @@ async function route(request: Request, env: RuntimeEnv, ctx: ExecutionContext): 
   if (!['GET', 'HEAD'].includes(request.method)) throw new HttpError(405, 'Method not allowed.');
   // Protect the dashboard and every asset even if Access is accidentally removed.
   await authenticate(request, env);
-  const response = await env.ASSETS.fetch(request);
+  const assetUrl = new URL(request.url);
+  if (path.startsWith('/team/')) assetUrl.pathname = path.slice('/team'.length);
+  const response = await env.ASSETS.fetch(new Request(assetUrl, request));
   const headers = new Headers(response.headers);
   headers.set('Cache-Control', 'private, no-store');
   return new Response(response.body, {status: response.status, headers});
@@ -232,7 +237,10 @@ async function unsubscribePage(request: Request, env: RuntimeEnv, token: string)
   }
   const done = request.method === 'POST';
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Team 11096 email preferences</title><main><h1>${done ? 'Preference saved' : 'Email preferences'}</h1><p>${done ? 'This address has been added to Team 11096’s do-not-contact list and tracking has been disabled.' : 'Stop tracking and add this address to Team 11096’s do-not-contact list.'}</p>${done ? '' : '<form method="post"><button type="submit">Stop sponsor outreach</button></form>'}</main></html>`;
-  return new Response(request.method === 'HEAD' ? null : html, {headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'}});
+  // A no-referrer document makes browsers send Origin: null on form POSTs.
+  // Keep the same-origin confirmation compatible with the origin check while
+  // still withholding the capability URL from external destinations.
+  return new Response(request.method === 'HEAD' ? null : html, {headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin'}});
 }
 
 async function receiveWebhook(body: Record<string, unknown>, env: RuntimeEnv): Promise<Response> {

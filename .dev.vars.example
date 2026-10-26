@@ -1,6 +1,5 @@
 # No credentials are required for the loopback-only local preview.
-# Production secrets, set with `wrangler secret put NAME`:
-# GOOGLE_ADDON_AUDIENCE: OAuth client ID belonging to the Apps Script project.
-# ACCESS_TEAM_DOMAIN: your-team.cloudflareaccess.com
-# ACCESS_AUD: Cloudflare Access application audience
+# Public production identifiers are configured in wrangler.jsonc:
+# GOOGLE_ADDON_AUDIENCE, ACCESS_TEAM_DOMAIN, ACCESS_AUD.
+# Optional production secret, set with `wrangler secret put NAME`:
 # SMTP2GO_WEBHOOK_SECRET: a random 32+ character bearer token
