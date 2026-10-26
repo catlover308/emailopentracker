@@ -2,7 +2,7 @@
 
 A Gmail compose add-on and first-party email tracking service for Team 11096 sponsor outreach. Canonical repository: [catlover308/emailopentracker](https://github.com/catlover308/emailopentracker) (private).
 
-The first version is implemented locally. The [11096 Outreach Apps Script project](https://script.google.com/home/projects/1OVZNJtsqbyHuFYf8Qptlb-5Z4wuuioxOHRryqB9Ky6EfCIuqqr9_5wGb/edit) has been created under `brycel@frc11096.org`, and its code and add-on manifest have been saved. Google offers a Gmail test installation; installation and scope authorization are awaiting the account holder's confirmation. The production database, custom domain, and backend Google authentication configuration have not been provisioned. See the [current account audit](docs/account-permissions.md).
+The first version is implemented locally. The [11096 Outreach Apps Script project](https://script.google.com/home/projects/1OVZNJtsqbyHuFYf8Qptlb-5Z4wuuioxOHRryqB9Ky6EfCIuqqr9_5wGb/edit) is installed as an unpublished Gmail add-on for `brycel@frc11096.org`, and the account holder's approved OAuth scopes have been granted. Its homepage and recipient-aware compose card render in Gmail. The production database, custom domain, and backend Google authentication configuration have not been provisioned; the homepage currently reports a DNS error for `outreach.frc11096.org`. See the [current account audit](docs/account-permissions.md).
 
 ## Use
 
@@ -35,7 +35,7 @@ npm test
 npm run deploy:check
 ```
 
-Tests use an isolated in-memory Miniflare/D1 instance, not the preview database or any production provider. They cover request authentication, CSRF, registration idempotency, pixel/cache behavior, scanner/proxy classification, redirect safety, opt-outs, ownership, SMTP2GO webhook import, retention, and recipient validation in the add-on. Apps Script's actual CardService rendering and installation require a real Gmail test deployment and have not been verified locally.
+Tests use an isolated in-memory Miniflare/D1 instance, not the preview database or any production provider. They cover request authentication, CSRF, registration idempotency, pixel/cache behavior, scanner/proxy classification, redirect safety, opt-outs, ownership, SMTP2GO webhook import, retention, and recipient validation in the add-on. Live Gmail test installation, OAuth authorization, homepage rendering, and the compose card's detection of one draft recipient have also been verified in the owner account. Tracking registration, markup insertion, and signals from an actually received email remain end-to-end verification gates after backend deployment. No email was sent during the account/setup checks.
 
 ## Deployment
 
