@@ -2,7 +2,7 @@
 
 A Gmail compose add-on and first-party email tracking service for Team 11096 sponsor outreach. Canonical repository: [catlover308/emailopentracker](https://github.com/catlover308/emailopentracker) (private).
 
-The first version is implemented locally. The production database, custom domain, Google Apps Script project, and Google authentication configuration have **not** been provisioned. Account permission checks are pending reauthentication of `brycel@frc11096.org`. Native add-on installation remains conditional; a browser extension is an alternative if Workspace policy prevents installation.
+The first version is implemented locally. The [11096 Outreach Apps Script project](https://script.google.com/home/projects/1OVZNJtsqbyHuFYf8Qptlb-5Z4wuuioxOHRryqB9Ky6EfCIuqqr9_5wGb/edit) has been created under `brycel@frc11096.org`, and its code and add-on manifest have been saved. Google offers a Gmail test installation; installation and scope authorization are awaiting the account holder's confirmation. The production database, custom domain, and backend Google authentication configuration have not been provisioned. See the [current account audit](docs/account-permissions.md).
 
 ## Use
 
@@ -54,7 +54,7 @@ Production secret names are listed in `.dev.vars.example`. Never put credentials
 
 ## Gmail add-on installation
 
-The source is `addon/Code.gs` and `addon/appsscript.json`. The manifest is scoped to executing the add-on, compose insertion, current draft recipient metadata, external requests, and Google identity. It does not request mailbox-wide read access, send access, or offline access, and no mailbox password is required.
+The source is `addon/Code.gs` and `addon/appsscript.json`. The manifest is scoped to executing the add-on, interactive compose actions, current draft recipient metadata, external requests, and Google identity. It does not request mailbox-wide read access, standalone `gmail.send`, or offline access, and no mailbox password is required. Google's narrower add-on compose scope nevertheless permits managing drafts and sending emails when interacting with the add-on. This implementation only inserts content; it contains no send operation. The Google permission screen must be reviewed with that distinction in mind.
 
 For a small initial team, an unpublished test deployment is the simplest native path **if organization policy permits it**. Google's instructions require script editor access for installers and the same domain as the script owner. Giving testers editor access also lets them modify the add-on code; that tradeoff makes this suitable for a small trusted test group, not broad deployment.
 

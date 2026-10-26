@@ -13,7 +13,7 @@ test('compose actions bind to exactly one current recipient and reject recipient
 test('add-on escapes recipient and link labels in Gmail cards',()=>{
   assert.equal(context().escape_('<script>"&\''),'&lt;script&gt;&quot;&amp;&#39;');
 });
-test('manifest avoids mailbox-wide, send, draft-read and offline scopes',()=>{
+test('manifest avoids mailbox-wide, standalone send, draft-read and offline scopes',()=>{
   const manifest=JSON.parse(readFileSync('addon/appsscript.json','utf8'));
   assert.ok(manifest.oauthScopes.includes('openid'));
   assert.ok(!manifest.oauthScopes.some(scope=>/gmail\.(readonly|modify|send|compose)$|mail\.google\.com/.test(scope)));
