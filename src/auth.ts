@@ -8,6 +8,8 @@ export type RuntimeEnv = { [K in keyof Env]: Env[K] extends string ? string : En
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   SMTP2GO_WEBHOOK_SECRET?: string;
+  ALLOWED_SENDERS?: string;
+  TRACKED_LINK_HOSTS?: string;
 };
 
 export function localDevelopment(request: Request, env: RuntimeEnv): boolean {
@@ -23,7 +25,7 @@ export async function authenticate(request: Request, env: RuntimeEnv): Promise<{
     if (bearer && env.GOOGLE_ADDON_AUDIENCE) {
       const {payload} = await jwtVerify(bearer,
         createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs')),
-        {issuer: ['https://accounts.google.com', 'accounts.google.com'], audience: env.GOOGLE_ADDON_AUDIENCE, algorithms: ['RS256']});
+        {issuer: ['https://accounts.google.com', 'accounts.google.com'], audience: env.GOOGLE_ADDON_AUDIENCE, algorithms: ['RS256'], requiredClaims: ['exp', 'iat', 'sub']});
       if (payload.email_verified !== true || payload.hd !== env.ALLOWED_DOMAIN || typeof payload.sub !== 'string') throw new Error();
       const userEmail = checkedEmail(payload.email, env);
       return {email: userEmail, kind: 'addon'};
@@ -35,7 +37,7 @@ export async function authenticate(request: Request, env: RuntimeEnv): Promise<{
       const issuer = `https://${env.ACCESS_TEAM_DOMAIN}`;
       const {payload} = await jwtVerify(assertion,
         createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`)),
-        {issuer, audience: env.ACCESS_AUD, algorithms: ['RS256']});
+        {issuer, audience: env.ACCESS_AUD, algorithms: ['RS256'], requiredClaims: ['exp', 'iat', 'email']});
       return {email: checkedEmail(payload.email, env), kind: 'access'};
     }
   } catch { throw new HttpError(401, 'Sign in with your team Google Workspace account.'); }
@@ -44,7 +46,10 @@ export async function authenticate(request: Request, env: RuntimeEnv): Promise<{
 
 function checkedEmail(value: unknown, env: RuntimeEnv): string {
   if (typeof value !== 'string' || !value.toLowerCase().endsWith(`@${env.ALLOWED_DOMAIN}`) || value.includes(' ')) throw new Error();
-  return value.toLowerCase();
+  const normalized = value.toLowerCase();
+  const allowed = (env.ALLOWED_SENDERS || '').split(',').map(address => address.trim().toLowerCase());
+  if (!allowed.includes(normalized)) throw new Error();
+  return normalized;
 }
 
 export async function webhookAuthorized(request: Request, env: RuntimeEnv): Promise<boolean> {

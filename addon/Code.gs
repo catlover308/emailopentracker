@@ -87,10 +87,14 @@ function trackingCard_(result) {
     .addWidget(paragraph_('<b>' + escape_(message.subject) + '</b><br>' + escape_(message.recipient)))
     .addWidget(CardService.newTextInput().setFieldName('linkLabel').setTitle('Link text').setValue('Sponsorship information'))
     .addWidget(CardService.newTextInput().setFieldName('linkUrl').setTitle('Destination URL').setValue('https://sponsor.frc11096.org/'))
+    .addWidget(paragraph_('Use a team website or sponsor-packet link. Other destination hosts need maintainer approval.'))
     .addWidget(CardService.newSelectionInput().setType(CardService.SelectionInputType.CHECK_BOX)
-      .setFieldName('includeOptOut').addItem('Include email-preferences link', 'yes', false))
-    .addWidget(button_('Append link + tracking pixel', 'insertTrackedBlock', params))
-    .addWidget(paragraph_('Append the combined block once per draft. Gmail closes this popup afterward. Draft previews are excluded from counts until you activate tracking.'))
+      .setFieldName('includePixel').addItem('Include open-tracking pixel', 'yes', false))
+    .addWidget(CardService.newSelectionInput().setType(CardService.SelectionInputType.CHECK_BOX)
+      .setFieldName('includeOptOut').addItem('Include email-preferences link', 'yes', true))
+    .addWidget(button_('Append tracking block', 'insertTrackedBlock', params))
+    .addWidget(paragraph_('Link tracking is the default. Add the optional pixel for approximate open signals; blocked images and privacy proxies affect accuracy. Inbox placement is never guaranteed.'))
+    .addWidget(paragraph_('Append once per draft. Gmail closes this popup afterward. The add-on cannot inspect your draft body to detect duplicate insertions. Draft previews are excluded from counts until you activate tracking.'))
     .addWidget(button_('Insert tracked link at cursor', 'insertTrackedLink', params))
     .addWidget(button_('Insert open-tracking pixel only', 'insertPixel', params))
     .addWidget(button_('Insert opt-out link at cursor', 'insertOptOut', params))
@@ -111,7 +115,8 @@ function insertTrackedBlock(e) {
     var link = api_('post', '/api/messages/' + params.id + '/links', {
       label: input_(e, 'linkLabel'), destination: input_(e, 'linkUrl')
     });
-    var html = '<br>' + link.html + result.pixelHtml;
+    var html = '<br>' + link.html;
+    if (input_(e, 'includePixel') === 'yes') html += result.pixelHtml;
     if (input_(e, 'includeOptOut') === 'yes') {
       html += '<br><small><a href="' + escape_(result.unsubscribeUrl) + '">Email preferences</a></small><br>';
     }

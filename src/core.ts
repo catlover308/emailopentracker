@@ -19,7 +19,7 @@ export function email(value: unknown): string {
   return result;
 }
 
-export function destination(value: unknown): string {
+export function destination(value: unknown, allowedHosts?: string): string {
   const input = textField(value, 'link URL', 2048);
   let url: URL;
   try { url = new URL(input); } catch { throw new HttpError(400, 'Enter a complete HTTPS link.'); }
@@ -30,6 +30,10 @@ export function destination(value: unknown): string {
       url.hostname.endsWith('.localhost')) {
     throw new HttpError(400, 'Use a public HTTPS link without credentials or a custom port.');
   }
+  // Exact hosts only: no wildcard suffix matching, URL shorteners or arbitrary
+  // redirects that could lend the team's hostname to an unrelated destination.
+  const hosts = (allowedHosts || '').split(',').map(host => host.trim().toLowerCase()).filter(Boolean);
+  if (!hosts.includes(url.hostname)) throw new HttpError(400, 'Use an approved team link. Ask the maintainer to approve another destination host.');
   return url.href;
 }
 

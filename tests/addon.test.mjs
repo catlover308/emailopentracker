@@ -32,7 +32,7 @@ test('combined insertion keeps the link, pixel and optional opt-out on one expli
   c.CardService={UpdateDraftBodyType:{INSERT_AT_END:'end'}};
   c.draftInsert_=(html,type)=>({html,type});
   const event={gmail:{toRecipients:['test@example.com']},commonEventObject:{parameters:{id:'draft-id',recipient:'test@example.com'},formInputs:{
-    linkLabel:{stringInputs:{value:['Packet']}},linkUrl:{stringInputs:{value:['https://example.com/packet']}},includeOptOut:{stringInputs:{value:['yes']}}
+    linkLabel:{stringInputs:{value:['Packet']}},linkUrl:{stringInputs:{value:['https://example.com/packet']}},includeOptOut:{stringInputs:{value:['yes']}},includePixel:{stringInputs:{value:['yes']}}
   }}};
   const result=c.insertTrackedBlock(event);
   assert.match(result.html,/<a.*Packet<\/a><img/);
@@ -42,6 +42,20 @@ test('combined insertion keeps the link, pixel and optional opt-out on one expli
   assert.equal(calls.find(call=>call.path.endsWith('/links')).path,'/api/messages/draft-id/links');
   event.gmail.toRecipients=['changed@example.com'];
   assert.throws(()=>c.insertTrackedBlock(event),/recipient changed/);
+});
+test('links-only insertion omits the pixel unless explicitly selected',()=>{
+  const c=context();
+  c.api_=(method,path)=>{
+    if(method==='get') return {message:{company:'Test',subject:'Test'}};
+    if(path==='/api/messages') return {pixelHtml:'<img src="https://example.com/i/pixel.gif">',unsubscribeUrl:'https://example.com/u/preference'};
+    return {html:'<a href="https://example.com/l/link">Packet</a>'};
+  };
+  c.CardService={UpdateDraftBodyType:{INSERT_AT_END:'end'}};
+  c.draftInsert_=(html)=>html;
+  const event={gmail:{toRecipients:['test@example.com']},commonEventObject:{parameters:{id:'draft-id',recipient:'test@example.com'},formInputs:{includeOptOut:{stringInputs:{value:['yes']}}}}};
+  const html=c.insertTrackedBlock(event);
+  assert.doesNotMatch(html,/<img/);
+  assert.match(html,/Email preferences/);
 });
 test('resuming a prepared draft never creates a new record and rejects sent records',()=>{
   const c=context(); const calls=[];

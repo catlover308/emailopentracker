@@ -1,5 +1,5 @@
 # No credentials are required for the loopback-only local preview.
 # Public production identifiers are configured in wrangler.jsonc:
-# GOOGLE_ADDON_AUDIENCE, ACCESS_TEAM_DOMAIN, ACCESS_AUD.
+# GOOGLE_ADDON_AUDIENCE, ACCESS_TEAM_DOMAIN, ACCESS_AUD, ALLOWED_SENDERS, TRACKED_LINK_HOSTS.
 # Optional production secret, set with `wrangler secret put NAME`:
 # SMTP2GO_WEBHOOK_SECRET: a random 32+ character bearer token

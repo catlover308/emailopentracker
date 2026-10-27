@@ -147,6 +147,7 @@ $('#demo').addEventListener('click', async () => {
   button.disabled = true;
   try {
     const id = '11096000-0000-4000-8000-000000000001';
+    if (state.messages.some(message => message.id === id)) { toast('The local example already exists.'); return; }
     const created = await api('/api/messages', {method:'POST',body:JSON.stringify({id, recipient:'sponsor@example.com',company:'Example sponsor · local demo',subject:'A partnership for our next season'})});
     const link = await api(`/api/messages/${id}/links`, {method:'POST',body:JSON.stringify({label:'Sponsorship information',destination:'https://sponsor.frc11096.org/'})});
     await api(`/api/messages/${id}`, {method:'PATCH',body:JSON.stringify({status:'active',follow_up_at:Date.now()-86400000})});

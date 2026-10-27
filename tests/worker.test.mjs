@@ -17,7 +17,8 @@ before(async () => {
       return Response.json({keys:[jwk]});
     },
     d1Databases:['DB'],bindings:{APP_ENV:'development',PUBLIC_ORIGIN:origin,ALLOWED_DOMAIN:'frc11096.org',SMTP2GO_WEBHOOK_SECRET:webhookSecret,
-      GOOGLE_ADDON_AUDIENCE:'test-addon-client',ACCESS_TEAM_DOMAIN:'test-team.cloudflareaccess.com',ACCESS_AUD:'test-access-app'}}));
+      GOOGLE_ADDON_AUDIENCE:'test-addon-client',ACCESS_TEAM_DOMAIN:'test-team.cloudflareaccess.com',ACCESS_AUD:'test-access-app',
+      ALLOWED_SENDERS:'brycel@frc11096.org',TRACKED_LINK_HOSTS:'example.com,sponsor.frc11096.org'}}));
   db = await mf.getD1Database('DB');
   const sql = await readFile('migrations/0001_initial.sql','utf8');
   for (const statement of sql.split(';').filter(s => s.trim())) await db.prepare(statement).run();
@@ -58,7 +59,9 @@ test('Google add-on identity checks signature, audience, issuer, domain, verific
   const authenticate=async jwt => mf.dispatchFetch('https://outreach.frc11096.org/api/me',{headers:{Authorization:`Bearer ${jwt}`}});
   const valid=await token();
   assert.equal((await authenticate(valid)).status,200);
-  for(const jwt of [await token({},'wrong-client'),await token({},undefined,'https://evil.example'),await token({hd:'evil.example'}),await token({email:'user@evil.example'}),await token({email_verified:false}),await token({},undefined,undefined,'-1h')]) assert.equal((await authenticate(jwt)).status,401);
+  for(const jwt of [await token({},'wrong-client'),await token({},undefined,'https://evil.example'),await token({hd:'evil.example'}),await token({email:'user@evil.example'}),await token({email:'unapproved@frc11096.org'}),await token({email_verified:false}),await token({},undefined,undefined,'-1h')]) assert.equal((await authenticate(jwt)).status,401);
+  const noExpiry=await new SignJWT(claims).setProtectedHeader({alg:'RS256',kid:'test-key'}).setIssuer('https://accounts.google.com').setAudience('test-addon-client').setIssuedAt().sign(privateKey);
+  assert.equal((await authenticate(noExpiry)).status,401);
   const parts=valid.split('.');
   parts[1]=Buffer.from(JSON.stringify({...claims,email:'attacker@frc11096.org',aud:'test-addon-client',iss:'https://accounts.google.com',exp:9999999999})).toString('base64url');
   assert.equal((await authenticate(parts.join('.'))).status,401);
@@ -150,6 +153,14 @@ test('dangerous and nested redirect destinations are rejected',async()=>{
     assert.equal((await request(`/api/messages/${message.message.id}/links`,'POST',{label:'Test',destination})).status,400,destination);
   }
 });
+test('tracked links require an exact approved host and reject deceptive URL labels',async()=>{
+  const message=await create(); const path=`/api/messages/${message.message.id}/links`;
+  for (const destination of ['https://unapproved.example/','https://example.com.evil.example/','https://sub.example.com/','https://outreach.frc11096.org/l/00000000-0000-4000-8000-000000000000']) {
+    assert.equal((await request(path,'POST',{label:'Packet',destination})).status,400);
+  }
+  assert.equal((await request(path,'POST',{label:'https://trusted.example/',destination:'https://example.com/packet'})).status,400);
+  assert.equal((await request(path,'POST',{label:'https://example.com/packet',destination:'https://example.com/packet'})).status,201);
+});
 test('opt-out GET is inert; POST persists suppression and stops tracking',async()=>{
   const message=await create({recipient:'optout@example.com'}); const id=message.message.id;
   await request(`/api/messages/${id}`,'PATCH',{status:'active'});
@@ -181,6 +192,20 @@ test('archiving disables signals and leaves links usable',async()=>{
   assert.equal(response.status,302);
   assert.equal((await detail(id)).message.opens,0);
   assert.equal((await request(`/api/messages/${id}`,'PATCH',{status:'active'})).status,409);
+});
+test('one patch cannot archive and re-enable tracking',async()=>{
+  const message=await create(); const id=message.message.id;
+  assert.equal((await request(`/api/messages/${id}`,'PATCH',{status:'archived',tracking_enabled:true})).status,409);
+  assert.equal((await detail(id)).message.status,'prepared');
+});
+test('sent and disabled records cannot reissue insertion markup or add links',async()=>{
+  for (const changes of [{status:'active'},{tracking_enabled:false}]) {
+    const input={id:crypto.randomUUID(),recipient:'stale-compose@example.com',company:'Test',subject:'Stale compose'};
+    await create(input);
+    await request(`/api/messages/${input.id}`,'PATCH',changes);
+    assert.equal((await request('/api/messages','POST',input)).status,409);
+    assert.equal((await request(`/api/messages/${input.id}/links`,'POST',{label:'Packet',destination:'https://example.com/packet'})).status,409);
+  }
 });
 test('SMTP2GO webhook authenticates, deduplicates, imports exact IDs, and suppresses hard bounces',async()=>{
   const body={event:'delivered',time:new Date().toISOString(),email_id:'test-provider-123',from_address:'brycel@frc11096.org',rcpt:'provider@example.com',subject:'Provider test',id:'delivery-123'};

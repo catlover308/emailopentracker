@@ -148,16 +148,26 @@ async function createMessage(body: Record<string, unknown>, owner: string, env: 
     VALUES (?,?,?,?,?,'gmail',?,?,?)`).bind(id, owner, recipient, company, subject, now(), crypto.randomUUID(), crypto.randomUUID()).run();
   const row = await ownedMessage(id, owner, env);
   if (row.recipient !== recipient || row.company !== company || row.subject !== subject) throw new HttpError(409, 'This request ID belongs to another draft.');
+  if (row.status !== 'prepared' || !row.tracking_enabled) throw new HttpError(409, 'This tracking record is no longer available for draft insertion.');
   return json({message: publicMessage(row), pixelHtml: `<img src="${env.PUBLIC_ORIGIN}/i/${row.pixel_token}.gif" width="1" height="1" alt="" style="width:1px;height:1px;border:0" />`,
     unsubscribeUrl: `${env.PUBLIC_ORIGIN}/u/${row.unsubscribe_token}`}, 201);
 }
 
 async function createLink(id: string, body: Record<string, unknown>, owner: string, env: RuntimeEnv): Promise<Response> {
   const message = await ownedMessage(id, owner, env);
-  if (message.status === 'archived' || !message.tracking_enabled) throw new HttpError(409, 'Tracking is disabled for this message.');
-  const target = destination(body.destination);
+  if (message.status !== 'prepared' || !message.tracking_enabled) throw new HttpError(409, 'This tracking record is no longer available for draft insertion.');
+  if (await env.DB.prepare('SELECT 1 FROM suppressions WHERE recipient=?').bind(message.recipient).first()) throw new HttpError(409, 'This recipient is suppressed.');
+  const target = destination(body.destination, env.TRACKED_LINK_HOSTS);
   if (new URL(target).origin === env.PUBLIC_ORIGIN) throw new HttpError(400, 'Use the original destination, not another tracking link.');
   const label = textField(body.label, 'link text', 200);
+  // A label that is itself a URL must identify the actual destination. Ordinary
+  // prose labels such as "Sponsorship information" are intentionally allowed.
+  if (/^(?:https?:\/\/|www\.)/i.test(label)) {
+    let visibleUrl: URL;
+    try { visibleUrl = new URL(label.startsWith('www.') ? `https://${label}` : label); }
+    catch { throw new HttpError(400, 'Use descriptive link text instead of an invalid URL.'); }
+    if (visibleUrl.href !== target) throw new HttpError(400, 'The displayed URL must match the destination. Use descriptive link text instead.');
+  }
   await env.DB.prepare('INSERT OR IGNORE INTO links (id,message_id,label,destination,created_at) VALUES (?,?,?,?,?)')
     .bind(crypto.randomUUID(), id, label, target, now()).run();
   const link = await env.DB.prepare('SELECT id FROM links WHERE message_id=? AND destination=? AND label=?').bind(id, target, label).first<{id: string}>();
@@ -190,7 +200,7 @@ async function updateMessage(id: string, body: Record<string, unknown>, owner: s
   }
   if (body.tracking_enabled !== undefined) {
     if (typeof body.tracking_enabled !== 'boolean') throw new HttpError(400, 'Invalid tracking setting.');
-    if (body.tracking_enabled && message.status === 'archived') throw new HttpError(409, 'Archived tracking cannot be re-enabled.');
+    if (body.tracking_enabled && (body.status ?? message.status) === 'archived') throw new HttpError(409, 'Archived tracking cannot be re-enabled.');
     if (body.tracking_enabled && await env.DB.prepare('SELECT 1 FROM suppressions WHERE recipient=?').bind(message.recipient).first()) throw new HttpError(409, 'This recipient is suppressed.');
     operations.push(env.DB.prepare('UPDATE messages SET tracking_enabled=? WHERE id=?').bind(body.tracking_enabled ? 1 : 0, id));
   }
