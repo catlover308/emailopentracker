@@ -47,7 +47,7 @@ function onCompose(e) {
       .addWidget(CardService.newTextInput().setFieldName('subject').setTitle('Message label')
         .setHint('For your records; this does not change the Gmail subject.'))
       .addWidget(button_('Prepare tracking', 'prepareTracking', {id: id, recipient: recipient}))
-      .addWidget(paragraph_('You choose when to insert the pixel and tracked links. Send with Gmail’s normal Send button. Then activate tracking from this add-on’s home screen.'));
+      .addWidget(paragraph_('Next screen: choose what to add (link, open pixel, preferences button). Everything is optional.'));
     return card_('Track sponsor email', recipient, section);
   } catch (error) { return errorCard_(error); }
 }
@@ -83,45 +83,28 @@ function prepareTracking(e) {
 function trackingCard_(result) {
   var message = result.message;
   var params = {id: message.id, recipient: message.recipient};
-  var section = CardService.newCardSection()
+  var intro = CardService.newCardSection()
     .addWidget(paragraph_('<b>' + escape_(message.subject) + '</b><br>' + escape_(message.recipient)))
-    .addWidget(CardService.newTextInput().setFieldName('linkLabel').setTitle('Link text').setValue('Sponsorship information'))
-    .addWidget(CardService.newTextInput().setFieldName('linkUrl').setTitle('Destination URL').setValue('https://sponsor.frc11096.org/'))
-    .addWidget(paragraph_('Use a team website or sponsor-packet link. Other destination hosts need maintainer approval.'))
-    .addWidget(CardService.newSelectionInput().setType(CardService.SelectionInputType.CHECK_BOX)
-      .setFieldName('includePixel').addItem('Include open-tracking pixel', 'yes', false))
-    .addWidget(CardService.newSelectionInput().setType(CardService.SelectionInputType.CHECK_BOX)
-      .setFieldName('includeOptOut').addItem('Include email-preferences link', 'yes', true))
-    .addWidget(button_('Append tracking block', 'insertTrackedBlock', params))
-    .addWidget(paragraph_('Link tracking is the default. Add the optional pixel for approximate open signals; blocked images and privacy proxies affect accuracy. Inbox placement is never guaranteed.'))
-    .addWidget(paragraph_('Append once per draft. Gmail closes this popup afterward. The add-on cannot inspect your draft body to detect duplicate insertions. Draft previews are excluded from counts until you activate tracking.'))
-    .addWidget(button_('Insert tracked link at cursor', 'insertTrackedLink', params))
-    .addWidget(button_('Insert open-tracking pixel only', 'insertPixel', params))
-    .addWidget(button_('Insert opt-out link at cursor', 'insertOptOut', params))
-    .addWidget(paragraph_('Existing links are unchanged. To track one, replace it using the button above. Do not change the recipient or reuse this tracking in another email.'))
-    .addWidget(paragraph_('After sending, open the add-on home screen and choose “I sent this in Gmail.” Gmail does not notify this add-on when Send is pressed.'));
-  return card_('Tracking prepared', 'Send normally through Google Workspace', section);
-}
-
-function insertTrackedBlock(e) {
-  try {
-    var params = parameters_(e);
-    assertRecipient_(e, params.recipient);
-    var detail = api_('get', '/api/messages/' + params.id);
-    var result = api_('post', '/api/messages', {
-      id: params.id, recipient: params.recipient,
-      company: detail.message.company, subject: detail.message.subject
-    });
-    var link = api_('post', '/api/messages/' + params.id + '/links', {
-      label: input_(e, 'linkLabel'), destination: input_(e, 'linkUrl')
-    });
-    var html = '<br>' + link.html;
-    if (input_(e, 'includePixel') === 'yes') html += result.pixelHtml;
-    if (input_(e, 'includeOptOut') === 'yes') {
-      html += '<br><small><a href="' + escape_(result.unsubscribeUrl) + '">Email preferences</a></small><br>';
-    }
-    return draftInsert_(html, CardService.UpdateDraftBodyType.INSERT_AT_END);
-  } catch (error) { return failedInsert_(error); }
+    .addWidget(paragraph_('Click in your email where you want something, then press its button. Each button adds <b>one</b> item and every item is optional. Gmail closes this panel after each insert; reopen it from the compose add-ons menu and choose Continue.'));
+  var link = CardService.newCardSection().setHeader('1 · Tracked link (optional)')
+    .addWidget(paragraph_('Counts clicks. Skip this if your email has no link.'))
+    .addWidget(CardService.newTextInput().setFieldName('linkLabel').setTitle('Text people click')
+      .setHint('For example: Sponsorship information'))
+    .addWidget(CardService.newTextInput().setFieldName('linkUrl').setTitle('Where it goes')
+      .setHint('Team site or sponsor packet, e.g. https://sponsor.frc11096.org/. Other hosts need maintainer approval.'))
+    .addWidget(button_('Insert link at cursor', 'insertTrackedLink', params))
+    .addWidget(paragraph_('Links already in your email are not tracked. To track one, delete it and insert it here.'));
+  var pixel = CardService.newCardSection().setHeader('2 · Open tracking (optional)')
+    .addWidget(paragraph_('Adds an invisible image at the end of the email. Only a rough signal: blocked images and privacy proxies affect it.'))
+    .addWidget(button_('Insert open-tracking pixel', 'insertPixel', params));
+  var prefs = CardService.newCardSection().setHeader('3 · Email-preferences button (optional)')
+    .addWidget(paragraph_('Lets the recipient opt out of future outreach.'))
+    .addWidget(button_('Insert preferences button at cursor', 'insertOptOut', params));
+  var after = CardService.newCardSection().setHeader('Then')
+    .addWidget(paragraph_('Send with Gmail’s normal Send button, then open this add-on’s home screen and choose “I sent this in Gmail.” Gmail does not tell the add-on when you send, and nothing counts until you do. Insert each item once; the add-on cannot see your draft to catch duplicates. Do not reuse this tracking in another email or change the recipient.'));
+  return CardService.newCardBuilder()
+    .setHeader(CardService.newCardHeader().setTitle('Add tracking').setSubtitle(message.recipient))
+    .addSection(intro).addSection(link).addSection(pixel).addSection(prefs).addSection(after).build();
 }
 
 function insertPixel(e) {
@@ -143,6 +126,9 @@ function insertTrackedLink(e) {
   try {
     var params = parameters_(e);
     assertRecipient_(e, params.recipient);
+    if (!input_(e, 'linkLabel').trim() || !input_(e, 'linkUrl').trim()) {
+      throw new Error('Enter the link text and where it goes, or skip the link.');
+    }
     var result = api_('post', '/api/messages/' + params.id + '/links', {
       label: input_(e, 'linkLabel'), destination: input_(e, 'linkUrl')
     });
@@ -159,7 +145,7 @@ function insertOptOut(e) {
       id: params.id, recipient: params.recipient,
       company: detail.message.company, subject: detail.message.subject
     });
-    return draftInsert_('<a href="' + escape_(result.unsubscribeUrl) + '">Email preferences</a>',
+    return draftInsert_(emailPreferencesButton_(result.unsubscribeUrl),
       CardService.UpdateDraftBodyType.IN_PLACE_INSERT);
   } catch (error) { return failedInsert_(error); }
 }
@@ -223,6 +209,9 @@ function input_(e, field) {
 function parameters_(e) { return (e.commonEventObject || {}).parameters || e.parameters || {}; }
 function escape_(text) {
   return String(text).replace(/[&<>"']/g, function (char) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]; });
+}
+function emailPreferencesButton_(url) {
+  return '<br><a href="' + escape_(url) + '" role="button" aria-label="Manage email preferences for Team 11096 sponsor outreach" style="display:inline-block;padding:8px 14px;border:1px solid #63776b;border-radius:5px;background-color:#f4f7f4;color:#294235;font-family:Arial,sans-serif;font-size:12px;line-height:16px;text-decoration:none">Manage email preferences</a><br>';
 }
 function card_(title, subtitle, section) {
   return CardService.newCardBuilder().setHeader(CardService.newCardHeader().setTitle(title).setSubtitle(subtitle)).addSection(section).build();
