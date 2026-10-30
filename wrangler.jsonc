@@ -18,7 +18,7 @@
     "PUBLIC_ORIGIN": "https://outreach.frc11096.org",
     "ALLOWED_DOMAIN": "frc11096.org",
     "ALLOWED_SENDERS": "brycel@frc11096.org",
-    "TRACKED_LINK_HOSTS": "frc11096.org,www.frc11096.org,sponsor.frc11096.org",
+    "TRACKED_LINK_HOSTS": "*",
     "GOOGLE_ADDON_AUDIENCE": "996944325479-dr0tl16b2pmjh2j2arbaitrjel71u5cm.apps.googleusercontent.com",
     "ACCESS_TEAM_DOMAIN": "brycel.cloudflareaccess.com",
     "ACCESS_AUD": "4558c5808eeed88385e5ab7db12d19bd190a5f03b1a37636cacc1955b3a780b3"

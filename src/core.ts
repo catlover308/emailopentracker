@@ -30,10 +30,10 @@ export function destination(value: unknown, allowedHosts?: string): string {
       url.hostname.endsWith('.localhost')) {
     throw new HttpError(400, 'Use a public HTTPS link without credentials or a custom port.');
   }
-  // Exact hosts only: no wildcard suffix matching, URL shorteners or arbitrary
+  // Exact hosts only (or a lone "*" for any public HTTPS host): no suffix matching, URL shorteners or arbitrary
   // redirects that could lend the team's hostname to an unrelated destination.
   const hosts = (allowedHosts || '').split(',').map(host => host.trim().toLowerCase()).filter(Boolean);
-  if (!hosts.includes(url.hostname)) throw new HttpError(400, 'Use an approved team link. Ask the maintainer to approve another destination host.');
+  if (!hosts.includes('*') && !hosts.includes(url.hostname)) throw new HttpError(400, 'Use an approved team link. Ask the maintainer to approve another destination host.');
   return url.href;
 }
 
