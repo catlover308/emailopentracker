@@ -20,8 +20,10 @@ before(async () => {
       GOOGLE_ADDON_AUDIENCE:'test-addon-client',ACCESS_TEAM_DOMAIN:'test-team.cloudflareaccess.com',ACCESS_AUD:'test-access-app',
       ALLOWED_SENDERS:'brycel@frc11096.org',TRACKED_LINK_HOSTS:'example.com,sponsor.frc11096.org'}}));
   db = await mf.getD1Database('DB');
-  const sql = await readFile('migrations/0001_initial.sql','utf8');
-  for (const statement of sql.split(';').filter(s => s.trim())) await db.prepare(statement).run();
+  for (const file of ['0001_initial','0002_team_members']) {
+    const sql = await readFile(`migrations/${file}.sql`,'utf8');
+    for (const statement of sql.split(';').filter(s => s.trim())) await db.prepare(statement).run();
+  }
 });
 after(async () => { if (mf) await mf.dispose(); });
 async function request(path, method='GET', body, extra={}) {
@@ -226,4 +228,13 @@ test('message retention can remove metadata without breaking old redirects',asyn
   await db.prepare('DELETE FROM messages WHERE id=?').bind(id).run();
   assert.equal((await request(new URL(link.trackedUrl).pathname)).headers.get('location'),'https://example.com/old');
   assert.equal(await db.prepare('SELECT message_id FROM links WHERE id=?').bind(link.id).first('message_id'),null);
+});
+
+test('administrators manage team members', async () => {
+  assert.equal((await request('/api/team','POST',{email:'x@gmail.com'})).status,400);
+  assert.equal((await request('/api/team','POST',{email:'Alex@frc11096.org'})).status,200);
+  const list = await (await request('/api/team')).json();
+  assert.deepEqual(list.members.map(m => m.email),['alex@frc11096.org']);
+  assert.equal((await request('/api/team/alex%40frc11096.org','DELETE')).status,200);
+  assert.deepEqual((await (await request('/api/team')).json()).members,[]);
 });

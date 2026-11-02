@@ -71,9 +71,32 @@ async function setView(view) {
     node.classList.toggle('selected', node.dataset.view === view);
     if (node.dataset.view === view) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
   });
-  $('#breadcrumb').textContent = {overview:'Overview',followups:'Follow-ups',suppressions:'Do not contact',setup:'Workspace setup'}[view];
+  $('#breadcrumb').textContent = {overview:'Overview',followups:'Follow-ups',suppressions:'Do not contact',team:'Team access',setup:'Workspace setup'}[view];
   if (view === 'suppressions') { try { await loadSuppressions(); } catch (error) { showError(error); } }
+  if (view === 'team') { try { await loadTeam(); } catch (error) { showError(error); } }
 }
+
+async function loadTeam() {
+  const result = await api('/api/team');
+  const rows = [...result.admins.map(email => ({email, note: 'Administrator'})), ...result.members.map(m => ({email: m.email, note: `Added by ${m.added_by} · ${date(m.created_at)}`, removable: true}))];
+  $('#team-list').innerHTML = rows.map(r => `<div class="simple-row"><div>${escape(r.email)}<small>${escape(r.note)}</small></div>${r.removable ? `<button class="secondary-button" data-remove-member="${escape(r.email)}">Remove</button>` : ''}</div>`).join('');
+}
+$('#team-list').addEventListener('click', async event => {
+  const email = event.target.dataset?.removeMember;
+  if (!email || !confirm(`Remove ${email}? They will lose Gmail add-on access.`)) return;
+  try { await api(`/api/team/${encodeURIComponent(email)}`, {method:'DELETE'}); await loadTeam(); toast('Teammate removed.'); } catch (error) { showError(error); }
+});
+$('#team-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('button');
+  submit.disabled = true;
+  try {
+    await api('/api/team', {method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});
+    form.reset(); await loadTeam(); toast('Teammate added. They can now install the Gmail add-on.');
+  } catch (error) { showError(error); }
+  finally { submit.disabled = false; }
+});
 
 async function loadSuppressions() {
   const result = await api('/api/suppressions');
@@ -166,5 +189,6 @@ try {
   $('#account-email').textContent = state.user.email;
   $('#compose-gmail').href = `https://mail.google.com/mail/?authuser=${encodeURIComponent(state.user.email)}#inbox?compose=new`;
   $('#local-banner').hidden = !state.user.local;
+  $('#team-nav').hidden = !state.user.admin;
   await refresh();
 } catch (error) { showError(error); $('#account-email').textContent = 'Sign-in required'; }

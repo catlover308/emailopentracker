@@ -77,7 +77,7 @@ async function route(request: Request, env: RuntimeEnv, ctx: ExecutionContext): 
         throw new HttpError(403, 'Open this action from the team dashboard.');
       }
     }
-    if (path === '/api/me' && request.method === 'GET') return json({email: user.email, local: user.kind === 'local', origin: env.PUBLIC_ORIGIN});
+    if (path === '/api/me' && request.method === 'GET') return json({email: user.email, local: user.kind === 'local', origin: env.PUBLIC_ORIGIN, admin: user.admin});
     if (path === '/api/messages' && request.method === 'GET') {
       const mine = url.searchParams.get('mine') === '1';
       const result = await env.DB.prepare(`${MESSAGE_SELECT} ${mine ? 'WHERE m.owner=?' : ''} ORDER BY m.created_at DESC LIMIT 500`)
@@ -108,6 +108,25 @@ async function route(request: Request, env: RuntimeEnv, ctx: ExecutionContext): 
       const reason = textField(body.reason, 'reason', 300);
       await suppress(recipient, reason, env);
       return json({ok: true});
+    }
+    if (path === '/api/team' || path.startsWith('/api/team/')) {
+      if (!user.admin) throw new HttpError(403, 'Only team administrators can manage access.');
+      if (path === '/api/team' && request.method === 'GET') {
+        const result = await env.DB.prepare('SELECT email, added_by, created_at FROM team_members ORDER BY created_at DESC LIMIT 500').all();
+        const admins = (env.ALLOWED_SENDERS || '').split(',').map(a => a.trim().toLowerCase()).filter(Boolean);
+        return json({admins, members: result.results});
+      }
+      if (path === '/api/team' && request.method === 'POST') {
+        const member = email((await readJson(request)).email);
+        if (!member.endsWith(`@${env.ALLOWED_DOMAIN}`)) throw new HttpError(400, `Use an @${env.ALLOWED_DOMAIN} address.`);
+        await env.DB.prepare('INSERT OR IGNORE INTO team_members (email,added_by,created_at) VALUES (?,?,?)').bind(member, user.email, now()).run();
+        return json({ok: true});
+      }
+      if (request.method === 'DELETE') {
+        const member = email(decodeURIComponent(path.slice('/api/team/'.length)));
+        await env.DB.prepare('DELETE FROM team_members WHERE email=?').bind(member).run();
+        return json({ok: true});
+      }
     }
     throw new HttpError(404, 'API route not found.');
   }
