@@ -1,5 +1,7 @@
-import { authenticate, localDevelopment, webhookAuthorized, type RuntimeEnv } from './auth';
-import { HttpError, textField, email, destination, escapeHtml, digest, confidence, readJson, json, MESSAGE_SELECT, type Message } from './core';
+import { authenticate, authenticateToken, localDevelopment, webhookAuthorized, TOKEN_PREFIX, type RuntimeEnv, type User } from './auth';
+import { handleMcp } from './mcp';
+import { adminRoutes, audit, cleanup, linkHosts, retentionDays } from './admin';
+import { HttpError, textField, email, destination, escapeHtml, digest, confidence, readJson, readJsonValue, json, decodePath, trackingOrigin, isTrackingUrl, MESSAGE_SELECT, type Message } from './core';
 
 const GIF = Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'), c => c.charCodeAt(0));
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -13,7 +15,9 @@ export default {
       if (error instanceof HttpError) response = json({error: error.message}, error.status);
       else {
         const incident = crypto.randomUUID();
-        console.error(JSON.stringify({event: 'request_failed', incident}));
+        // The message and stack go to Workers Logs only; the caller gets the incident ID.
+        console.error(JSON.stringify({event: 'request_failed', incident, path: new URL(request.url).pathname.replace(/[0-9a-f-]{36}/gi, ':id'),
+          method: request.method, message: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack : undefined}));
         response = json({error: 'The request could not be completed.', incident}, 500);
       }
     }
@@ -26,12 +30,7 @@ export default {
     return new Response(response.body, {status: response.status, statusText: response.statusText, headers});
   },
   async scheduled(_event: ScheduledController, env: RuntimeEnv): Promise<void> {
-    // Keep an operational six-month window. Suppressions deliberately survive.
-    await env.DB.batch([
-      env.DB.prepare('DELETE FROM events WHERE occurred_at < ?').bind(now() - 180 * 86400000),
-      env.DB.prepare('UPDATE links SET label=\'\' WHERE message_id IN (SELECT id FROM messages WHERE created_at < ?)').bind(now() - 180 * 86400000),
-      env.DB.prepare('DELETE FROM messages WHERE created_at < ?').bind(now() - 180 * 86400000)
-    ]);
+    await cleanup(env);
   }
 } satisfies ExportedHandler<RuntimeEnv>;
 
@@ -60,6 +59,33 @@ async function route(request: Request, env: RuntimeEnv, ctx: ExecutionContext): 
   }
   const unsubscribe = path.match(/^\/u\/([\w-]{36})$/);
   if (unsubscribe) return unsubscribePage(request, env, unsubscribe[1]);
+  // The tracking hostname belongs to another site. Only the public tracking
+  // paths above are served there; the dashboard, API and MCP stay on the
+  // team origin.
+  if (trackingOrigin(env) !== env.PUBLIC_ORIGIN && url.host === new URL(trackingOrigin(env)).host) {
+    throw new HttpError(404, 'Not found.');
+  }
+  if (path === '/mcp') {
+    const origin = request.headers.get('origin');
+    if (origin && origin !== env.PUBLIC_ORIGIN && !localDevelopment(request, env)) throw new HttpError(403, 'Invalid request origin.');
+    if (request.method !== 'POST') return new Response(null, {status: 405, headers: {'Allow': 'POST'}});
+    let user;
+    try { user = await authenticateToken(request, env); }
+    catch (error) {
+      if (error instanceof HttpError && error.status === 401) return Response.json({error: error.message}, {status: 401, headers: {'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'}});
+      throw error;
+    }
+    return handleMcp(await readJsonValue(request), user, env, {
+      list: mine => listMessages(env, mine ? user.email : undefined),
+      detail: id => messageDetail(id, env),
+      activity: days => recentActivity(env, days),
+      create: body => createMessage(body, user.email, env),
+      link: (id, body) => createLink(id, body, user.email, env),
+      update: (id, body) => updateMessage(id, body, user, env),
+      suppressions: async () => (await env.DB.prepare('SELECT recipient, reason, created_at FROM suppressions ORDER BY created_at DESC LIMIT 500').all()).results,
+      suppress: (recipient, reason) => suppress(email(recipient), textField(reason, 'reason', 300), env)
+    });
+  }
   if (path === '/webhooks/smtp2go') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.');
     if (!await webhookAuthorized(request, env)) throw new HttpError(401, 'Invalid webhook authorization.');
@@ -71,33 +97,24 @@ async function route(request: Request, env: RuntimeEnv, ctx: ExecutionContext): 
   }
   if (path.startsWith('/api/')) {
     const user = await authenticate(request, env);
-    if (!['GET', 'HEAD'].includes(request.method) && user.kind !== 'addon') {
+    if (request.method !== 'GET' && user.kind !== 'addon') {
       const expectedOrigin = localDevelopment(request, env) ? url.origin : env.PUBLIC_ORIGIN;
       if (request.headers.get('origin') !== expectedOrigin || request.headers.get('x-outreach-action') !== '1') {
         throw new HttpError(403, 'Open this action from the team dashboard.');
       }
     }
-    if (path === '/api/me' && request.method === 'GET') return json({email: user.email, local: user.kind === 'local', origin: env.PUBLIC_ORIGIN, admin: user.admin});
+    if (path === '/api/me' && request.method === 'GET') return json({email: user.email, local: user.kind === 'local', origin: env.PUBLIC_ORIGIN, trackingOrigin: trackingOrigin(env), admin: user.admin, owner: user.owner, retentionDays: await retentionDays(env)});
     if (path === '/api/messages' && request.method === 'GET') {
       const mine = url.searchParams.get('mine') === '1';
-      const result = await env.DB.prepare(`${MESSAGE_SELECT} ${mine ? 'WHERE m.owner=?' : ''} ORDER BY m.created_at DESC LIMIT 500`)
-        .bind(...(mine ? [user.email] : [])).all<Message>();
-      return json({messages: result.results.map(publicMessage), limit: 500});
+      return json({messages: await listMessages(env, mine ? user.email : undefined), limit: 500});
     }
-    if (path === '/api/messages' && request.method === 'POST') return createMessage(await readJson(request), user.email, env);
+    if (path === '/api/messages' && request.method === 'POST') return json(await createMessage(await readJson(request), user.email, env), 201);
+    if (path === '/api/activity' && request.method === 'GET') return json({events: await recentActivity(env, 30), days: 30});
     const detail = path.match(/^\/api\/messages\/([\w-]{36})$/);
-    if (detail && request.method === 'GET') {
-      const row = await env.DB.prepare(`${MESSAGE_SELECT} WHERE m.id=?`).bind(detail[1]).first<Message>();
-      if (!row) throw new HttpError(404, 'Message not found.');
-      const [events, links] = await Promise.all([
-        env.DB.prepare('SELECT id, kind, occurred_at, confidence, detail, link_id FROM events WHERE message_id=? ORDER BY occurred_at DESC LIMIT 200').bind(row.id).all(),
-        env.DB.prepare('SELECT id, label, destination FROM links WHERE message_id=? ORDER BY created_at').bind(row.id).all()
-      ]);
-      return json({message: publicMessage(row), events: events.results, links: links.results});
-    }
-    if (detail && request.method === 'PATCH') return updateMessage(detail[1], await readJson(request), user.email, env);
+    if (detail && request.method === 'GET') return json(await messageDetail(detail[1], env));
+    if (detail && request.method === 'PATCH') return json(await updateMessage(detail[1], await readJson(request), user, env, true));
     const link = path.match(/^\/api\/messages\/([\w-]{36})\/links$/);
-    if (link && request.method === 'POST') return createLink(link[1], await readJson(request), user.email, env);
+    if (link && request.method === 'POST') return json(await createLink(link[1], await readJson(request), user.email, env), 201);
     if (path === '/api/suppressions' && request.method === 'GET') {
       const result = await env.DB.prepare('SELECT recipient, reason, created_at FROM suppressions ORDER BY created_at DESC LIMIT 500').all();
       return json({suppressions: result.results});
@@ -109,36 +126,85 @@ async function route(request: Request, env: RuntimeEnv, ctx: ExecutionContext): 
       await suppress(recipient, reason, env);
       return json({ok: true});
     }
-    if (path === '/api/team' || path.startsWith('/api/team/')) {
-      if (!user.admin) throw new HttpError(403, 'Only team administrators can manage access.');
-      if (path === '/api/team' && request.method === 'GET') {
-        const result = await env.DB.prepare('SELECT email, added_by, created_at FROM team_members ORDER BY created_at DESC LIMIT 500').all();
-        const admins = (env.ALLOWED_SENDERS || '').split(',').map(a => a.trim().toLowerCase()).filter(Boolean);
-        return json({admins, members: result.results});
+    if (path.startsWith('/api/suppressions/') && request.method === 'DELETE') {
+      if (!user.admin) throw new HttpError(403, 'Only team administrators can remove an address from the list.');
+      // Tracking that was disabled for this address stays disabled.
+      const recipient = email(decodePath(path.slice('/api/suppressions/'.length)));
+      const removed = await env.DB.prepare('DELETE FROM suppressions WHERE recipient=?').bind(recipient).run();
+      if (removed.meta.changes) await audit(env, user.email, 'suppression.remove', recipient).run();
+      return json({ok: true});
+    }
+    if (path === '/api/tokens' || path.startsWith('/api/tokens/')) {
+      // Tokens are created from a signed-in dashboard session only.
+      if (user.kind !== 'access' && user.kind !== 'local') throw new HttpError(403, 'Manage access tokens from the team dashboard.');
+      if (path === '/api/tokens' && request.method === 'GET') {
+        const result = await env.DB.prepare('SELECT id, name, created_at, last_used_at FROM api_tokens WHERE owner=? ORDER BY created_at DESC LIMIT 50').bind(user.email).all();
+        return json({tokens: result.results, endpoint: `${env.PUBLIC_ORIGIN}/mcp`});
       }
-      if (path === '/api/team' && request.method === 'POST') {
-        const member = email((await readJson(request)).email);
-        if (!member.endsWith(`@${env.ALLOWED_DOMAIN}`)) throw new HttpError(400, `Use an @${env.ALLOWED_DOMAIN} address.`);
-        await env.DB.prepare('INSERT OR IGNORE INTO team_members (email,added_by,created_at) VALUES (?,?,?)').bind(member, user.email, now()).run();
-        return json({ok: true});
+      if (path === '/api/tokens' && request.method === 'POST') {
+        const name = textField((await readJson(request)).name, 'token name', 80);
+        const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM api_tokens WHERE owner=?').bind(user.email).first<{count: number}>();
+        if ((count?.count ?? 0) >= 10) throw new HttpError(409, 'Revoke an existing token first. Each account can hold 10.');
+        const secret = TOKEN_PREFIX + Array.from(crypto.getRandomValues(new Uint8Array(24)), n => n.toString(16).padStart(2, '0')).join('');
+        const id = crypto.randomUUID();
+        await env.DB.prepare('INSERT INTO api_tokens (id,owner,name,token_hash,created_at) VALUES (?,?,?,?,?)').bind(id, user.email, name, await digest(secret), now()).run();
+        // The secret is shown once and never stored.
+        return json({id, name, token: secret, endpoint: `${env.PUBLIC_ORIGIN}/mcp`}, 201);
       }
-      if (request.method === 'DELETE') {
-        const member = email(decodeURIComponent(path.slice('/api/team/'.length)));
-        await env.DB.prepare('DELETE FROM team_members WHERE email=?').bind(member).run();
+      const tokenId = path.match(/^\/api\/tokens\/([\w-]{36})$/);
+      if (tokenId && request.method === 'DELETE') {
+        await env.DB.prepare('DELETE FROM api_tokens WHERE id=? AND owner=?').bind(tokenId[1], user.email).run();
         return json({ok: true});
       }
     }
+    const admin = await adminRoutes(request, path, user, env);
+    if (admin) return admin;
     throw new HttpError(404, 'API route not found.');
   }
   if (!['GET', 'HEAD'].includes(request.method)) throw new HttpError(405, 'Method not allowed.');
   // Protect the dashboard and every asset even if Access is accidentally removed.
-  await authenticate(request, env);
+  try { await authenticate(request, env); }
+  catch (error) {
+    // A person opening the dashboard gets a readable page, not a JSON error.
+    if (!(error instanceof HttpError) || error.status !== 401 || !request.headers.get('accept')?.includes('text/html')) throw error;
+    return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Team 11096 Outreach</title><main><h1>You don’t have access yet</h1><p>Sign in with your @${escapeHtml(env.ALLOWED_DOMAIN)} Google account. If you already did, ask a team administrator to add your address under Team access, then reload this page.</p></main></html>`,
+      {status: 401, headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'}});
+  }
   const assetUrl = new URL(request.url);
   if (path.startsWith('/team/')) assetUrl.pathname = path.slice('/team'.length);
   const response = await env.ASSETS.fetch(new Request(assetUrl, request));
   const headers = new Headers(response.headers);
   headers.set('Cache-Control', 'private, no-store');
   return new Response(response.body, {status: response.status, headers});
+}
+
+async function listMessages(env: RuntimeEnv, owner?: string) {
+  const result = await env.DB.prepare(`${MESSAGE_SELECT} ${owner ? 'WHERE m.owner=?' : ''} ORDER BY m.created_at DESC LIMIT 500`)
+    .bind(...(owner ? [owner] : [])).all<Message>();
+  return result.results.map(publicMessage);
+}
+
+async function messageDetail(id: string, env: RuntimeEnv) {
+  if (!uuidPattern.test(id)) throw new HttpError(404, 'Message not found.');
+  const row = await env.DB.prepare(`${MESSAGE_SELECT} WHERE m.id=?`).bind(id).first<Message>();
+  if (!row) throw new HttpError(404, 'Message not found.');
+  const [events, links] = await Promise.all([
+    env.DB.prepare('SELECT id, kind, occurred_at, confidence, detail, link_id FROM events WHERE message_id=? ORDER BY occurred_at DESC LIMIT 200').bind(row.id).all(),
+    env.DB.prepare(`SELECT l.id, l.label, l.destination,
+      (SELECT COUNT(*) FROM events e WHERE e.link_id=l.id AND e.kind='click' AND e.confidence IN ('unverified','provider')) AS clicks
+      FROM links l WHERE l.message_id=? ORDER BY l.created_at`).bind(row.id).all()
+  ]);
+  return {message: publicMessage(row), events: events.results, links: links.results};
+}
+
+// Counted signals and manual records across the team, newest first. Draft
+// previews and known automation are left out, as they are from the totals.
+async function recentActivity(env: RuntimeEnv, days: number) {
+  const result = await env.DB.prepare(`SELECT e.id, e.kind, e.occurred_at, e.confidence, e.message_id, m.company, m.recipient, m.subject, m.owner, l.label AS link_label
+    FROM events e JOIN messages m ON m.id=e.message_id LEFT JOIN links l ON l.id=e.link_id
+    WHERE e.occurred_at >= ? AND e.confidence NOT IN ('preview','automated')
+    ORDER BY e.occurred_at DESC LIMIT 2000`).bind(now() - days * 86400000).all();
+  return result.results;
 }
 
 function publicMessage(row: Message): Omit<Message, 'pixel_token' | 'unsubscribe_token'> {
@@ -153,7 +219,7 @@ async function ownedMessage(id: string, owner: string, env: RuntimeEnv): Promise
   return message;
 }
 
-async function createMessage(body: Record<string, unknown>, owner: string, env: RuntimeEnv): Promise<Response> {
+async function createMessage(body: Record<string, unknown>, owner: string, env: RuntimeEnv) {
   const recipient = email(body.recipient);
   const subject = textField(body.subject, 'message label', 200);
   const company = textField(body.company ?? '', 'company', 120, false);
@@ -168,16 +234,18 @@ async function createMessage(body: Record<string, unknown>, owner: string, env: 
   const row = await ownedMessage(id, owner, env);
   if (row.recipient !== recipient || row.company !== company || row.subject !== subject) throw new HttpError(409, 'This request ID belongs to another draft.');
   if (row.status !== 'prepared' || !row.tracking_enabled) throw new HttpError(409, 'This tracking record is no longer available for draft insertion.');
-  return json({message: publicMessage(row), pixelHtml: `<img src="${env.PUBLIC_ORIGIN}/i/${row.pixel_token}.gif" width="1" height="1" alt="" style="width:1px;height:1px;border:0" />`,
-    unsubscribeUrl: `${env.PUBLIC_ORIGIN}/u/${row.unsubscribe_token}`}, 201);
+  // New tracking URLs use the tracking hostname. URLs issued earlier on the
+  // team origin keep working: the same paths are served on both hosts.
+  return {message: publicMessage(row), pixelHtml: `<img src="${trackingOrigin(env)}/i/${row.pixel_token}.gif" width="1" height="1" alt="" style="width:1px;height:1px;border:0" />`,
+    unsubscribeUrl: `${trackingOrigin(env)}/u/${row.unsubscribe_token}`};
 }
 
-async function createLink(id: string, body: Record<string, unknown>, owner: string, env: RuntimeEnv): Promise<Response> {
+async function createLink(id: string, body: Record<string, unknown>, owner: string, env: RuntimeEnv) {
   const message = await ownedMessage(id, owner, env);
   if (message.status !== 'prepared' || !message.tracking_enabled) throw new HttpError(409, 'This tracking record is no longer available for draft insertion.');
   if (await env.DB.prepare('SELECT 1 FROM suppressions WHERE recipient=?').bind(message.recipient).first()) throw new HttpError(409, 'This recipient is suppressed.');
-  const target = destination(body.destination, env.TRACKED_LINK_HOSTS);
-  if (new URL(target).origin === env.PUBLIC_ORIGIN) throw new HttpError(400, 'Use the original destination, not another tracking link.');
+  const target = destination(body.destination, await linkHosts(env));
+  if (isTrackingUrl(target, env)) throw new HttpError(400, 'Use the original destination, not another tracking link.');
   const label = textField(body.label, 'link text', 200);
   // A label that is itself a URL must identify the actual destination. Ordinary
   // prose labels such as "Sponsorship information" are intentionally allowed.
@@ -191,13 +259,24 @@ async function createLink(id: string, body: Record<string, unknown>, owner: stri
     .bind(crypto.randomUUID(), id, label, target, now()).run();
   const link = await env.DB.prepare('SELECT id FROM links WHERE message_id=? AND destination=? AND label=?').bind(id, target, label).first<{id: string}>();
   if (!link) throw new Error('Link write failed');
-  const trackedUrl = `${env.PUBLIC_ORIGIN}/l/${link.id}`;
-  return json({id: link.id, trackedUrl, html: `<a href="${trackedUrl}">${escapeHtml(label)}</a>`}, 201);
+  const trackedUrl = `${trackingOrigin(env)}/l/${link.id}`;
+  return {id: link.id, trackedUrl, html: `<a href="${trackedUrl}">${escapeHtml(label)}</a>`};
 }
 
-async function updateMessage(id: string, body: Record<string, unknown>, owner: string, env: RuntimeEnv): Promise<Response> {
-  const message = await ownedMessage(id, owner, env);
+// The sender can change anything. From the dashboard, an administrator can also
+// archive or stop tracking someone else's conversation (a teammate who left, a
+// sponsor who complained), and nothing else.
+async function updateMessage(id: string, body: Record<string, unknown>, user: User, env: RuntimeEnv, adminOverride = false) {
+  const message = await env.DB.prepare('SELECT * FROM messages WHERE id=?').bind(id).first<Message>();
+  if (!message) throw new HttpError(404, 'Message not found.');
   const operations: D1PreparedStatement[] = [];
+  let recorded = 'Recorded by the sender; not verified against Gmail.';
+  if (message.owner !== user.email) {
+    const closing = Object.entries(body).every(([key, value]) => (key === 'status' && value === 'archived') || (key === 'tracking_enabled' && value === false));
+    if (!adminOverride || !user.admin || !closing) throw new HttpError(403, 'Only the sender can change this message.');
+    recorded = `Recorded by administrator ${user.email}.`;
+    operations.push(audit(env, user.email, body.status === 'archived' ? 'conversation.archive' : 'conversation.stop_tracking', message.owner, message.company || message.recipient));
+  }
   if (body.status !== undefined) {
     if (!['active', 'replied', 'archived'].includes(String(body.status))) throw new HttpError(400, 'Invalid message status.');
     if (message.status === 'archived' && body.status !== 'archived') throw new HttpError(409, 'Archived records cannot be reactivated.');
@@ -209,7 +288,7 @@ async function updateMessage(id: string, body: Record<string, unknown>, owner: s
       operations.push(env.DB.prepare('UPDATE messages SET status=?, sent_at=CASE WHEN ?=\'active\' THEN COALESCE(sent_at,?) ELSE sent_at END, tracking_enabled=CASE WHEN ?=\'archived\' THEN 0 ELSE tracking_enabled END WHERE id=?')
         .bind(body.status, body.status, now(), body.status, id));
       const kind = body.status === 'active' ? 'marked_sent' : String(body.status);
-      operations.push(eventStatement(env, id, kind, 'manual', now(), `${kind}:${id}`, 'Recorded by the sender; not verified against Gmail.'));
+      operations.push(eventStatement(env, id, kind, 'manual', now(), `${kind}:${id}`, recorded));
     }
   }
   if (body.follow_up_at !== undefined) {
@@ -223,9 +302,9 @@ async function updateMessage(id: string, body: Record<string, unknown>, owner: s
     if (body.tracking_enabled && await env.DB.prepare('SELECT 1 FROM suppressions WHERE recipient=?').bind(message.recipient).first()) throw new HttpError(409, 'This recipient is suppressed.');
     operations.push(env.DB.prepare('UPDATE messages SET tracking_enabled=? WHERE id=?').bind(body.tracking_enabled ? 1 : 0, id));
   }
-  if (!operations.length) return json({ok: true});
-  await env.DB.batch(operations);
-  return json({ok: true});
+  // An override that changed nothing (already archived) leaves no audit entry.
+  if (operations.length > (message.owner !== user.email ? 1 : 0)) await env.DB.batch(operations);
+  return {ok: true};
 }
 
 function eventStatement(env: RuntimeEnv, messageId: string, kind: string, certainty: string, timestamp: number, dedup: string, detail = '', linkId: string | null = null): D1PreparedStatement {

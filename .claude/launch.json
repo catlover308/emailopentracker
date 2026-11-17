@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {"name": "outreach-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 8787},
+    {"name": "outreach-dev-8788", "runtimeExecutable": "npx", "runtimeArgs": ["wrangler", "dev", "--local", "--ip", "127.0.0.1", "--port", "8788", "--inspector-port", "9230", "--local-upstream", "127.0.0.1:8788", "--upstream-protocol", "http", "--var", "APP_ENV:development", "--var", "PUBLIC_ORIGIN:http://127.0.0.1:8788", "--var", "TRACKING_ORIGIN:http://127.0.0.1:8788"], "port": 8788}
+  ]
+}

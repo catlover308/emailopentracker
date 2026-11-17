@@ -20,7 +20,7 @@ before(async () => {
       GOOGLE_ADDON_AUDIENCE:'test-addon-client',ACCESS_TEAM_DOMAIN:'test-team.cloudflareaccess.com',ACCESS_AUD:'test-access-app',
       ALLOWED_SENDERS:'brycel@frc11096.org',TRACKED_LINK_HOSTS:'example.com,sponsor.frc11096.org'}}));
   db = await mf.getD1Database('DB');
-  for (const file of ['0001_initial','0002_team_members']) {
+  for (const file of ['0001_initial','0002_team_members','0003_api_tokens','0004_roles_settings']) {
     const sql = await readFile(`migrations/${file}.sql`,'utf8');
     for (const statement of sql.split(';').filter(s => s.trim())) await db.prepare(statement).run();
   }
@@ -237,4 +237,95 @@ test('administrators manage team members', async () => {
   assert.deepEqual(list.members.map(m => m.email),['alex@frc11096.org']);
   assert.equal((await request('/api/team/alex%40frc11096.org','DELETE')).status,200);
   assert.deepEqual((await (await request('/api/team')).json()).members,[]);
+});
+
+// A signed-in dashboard session for any address, on the production-style host.
+async function as(address, path, method='GET', body) {
+  const jwt=await new SignJWT({email:address}).setProtectedHeader({alg:'RS256',kid:'test-key'})
+    .setIssuer('https://test-team.cloudflareaccess.com').setAudience('test-access-app').setIssuedAt().setExpirationTime('1h').sign(privateKey);
+  return mf.dispatchFetch('https://outreach.frc11096.org'+path,{method,redirect:'manual',
+    headers:{'Content-Type':'application/json',Origin:origin,'X-Outreach-Action':'1',cookie:`CF_Authorization=${jwt}`},body:body===undefined?undefined:JSON.stringify(body)});
+}
+test('roles: members cannot administer, administrators can, owners and self are protected', async () => {
+  assert.equal((await as('sam@frc11096.org','/api/me')).status,401);
+  const added = await (await request('/api/team','POST',{emails:['sam@frc11096.org','Riley@frc11096.org','brycel@frc11096.org']})).json();
+  assert.equal(added.added,2);
+  assert.equal((await request('/api/team','POST',{emails:['ok@frc11096.org','x@gmail.com']})).status,400);
+  assert.equal(await db.prepare("SELECT 1 FROM team_members WHERE email='ok@frc11096.org'").first(),null);
+  const me = await (await as('sam@frc11096.org','/api/me')).json();
+  assert.equal(me.admin,false); assert.equal(me.owner,false);
+  for (const [path, method, body] of [['/api/team','GET'],['/api/team','POST',{email:'pal@frc11096.org'}],['/api/team/riley%40frc11096.org','PATCH',{role:'admin'}],
+    ['/api/admin/settings','GET'],['/api/admin/settings','PUT',{retentionDays:30}],['/api/admin/overview','GET'],['/api/admin/tokens','GET']]) {
+    assert.equal((await as('sam@frc11096.org',path,method,body)).status,403,path);
+  }
+  assert.equal((await request('/api/team/sam%40frc11096.org','PATCH',{role:'boss'})).status,400);
+  assert.equal((await request('/api/team/nobody%40frc11096.org','PATCH',{role:'admin'})).status,404);
+  assert.equal((await request('/api/team/sam%40frc11096.org','PATCH',{role:'admin'})).status,200);
+  assert.equal((await (await as('sam@frc11096.org','/api/me')).json()).admin,true);
+  // An administrator manages others, but not the owner or their own access.
+  assert.equal((await as('sam@frc11096.org','/api/team/brycel%40frc11096.org','DELETE')).status,409);
+  assert.equal((await as('sam@frc11096.org','/api/team/sam%40frc11096.org','PATCH',{role:'member'})).status,409);
+  assert.equal((await as('sam@frc11096.org','/api/team/sam%40frc11096.org','DELETE')).status,409);
+  assert.equal((await as('sam@frc11096.org','/api/team/riley%40frc11096.org','DELETE')).status,200);
+  const team = await (await as('sam@frc11096.org','/api/team')).json();
+  assert.deepEqual(team.owners.map(o => o.email),['brycel@frc11096.org']);
+  assert.deepEqual(team.members.map(m => [m.email,m.role]),[['sam@frc11096.org','admin']]);
+  assert.ok(team.former.some(f => f.email==='other@frc11096.org' && f.conversations>=1));
+  const log = (await (await request('/api/admin/overview')).json()).audit.map(entry => entry.action);
+  for (const action of ['team.add','team.role','team.remove']) assert.ok(log.includes(action),action);
+  await request('/api/team/sam%40frc11096.org','DELETE');
+  assert.equal((await as('sam@frc11096.org','/api/me')).status,401);
+});
+test('administrators can archive or stop tracking a teammate’s conversation, and nothing else', async () => {
+  const message=await create({recipient:'left@example.com'}); const id=message.message.id;
+  await db.prepare('UPDATE messages SET owner=? WHERE id=?').bind('other@frc11096.org',id).run();
+  assert.equal((await request(`/api/messages/${id}`,'PATCH',{status:'replied'})).status,403);
+  assert.equal((await request(`/api/messages/${id}`,'PATCH',{status:'archived',follow_up_at:1})).status,403);
+  assert.equal((await request(`/api/messages/${id}`,'PATCH',{tracking_enabled:false})).status,200);
+  assert.equal((await request(`/api/messages/${id}`,'PATCH',{status:'archived'})).status,200);
+  const result=await detail(id);
+  assert.equal(result.message.status,'archived');
+  assert.match(result.events[0].detail,/administrator preview@frc11096\.org/);
+  await request('/api/team','POST',{email:'member@frc11096.org'});
+  const other=await create({recipient:'kept@example.com'});
+  assert.equal((await as('member@frc11096.org',`/api/messages/${other.message.id}`,'PATCH',{status:'archived'})).status,403);
+  await request('/api/team/member%40frc11096.org','DELETE');
+});
+test('settings: link destinations and retention are managed from the dashboard', async () => {
+  const initial = await (await request('/api/admin/settings')).json();
+  assert.equal(initial.linkHostsSource,'default'); assert.equal(initial.retentionDays,180);
+  for (const bad of [{linkHosts:''},{linkHosts:'not a host!'},{linkHosts:'localhost'},{retentionDays:5},{retentionDays:'90'},{}]) {
+    assert.equal((await request('/api/admin/settings','PUT',bad)).status,400,JSON.stringify(bad));
+  }
+  assert.equal((await request('/api/admin/settings','PUT',{linkHosts:'https://Partner.example/page\nexample.com',retentionDays:90})).status,200);
+  const saved = await (await request('/api/admin/settings')).json();
+  assert.equal(saved.linkHosts,'partner.example,example.com'); assert.equal(saved.linkHostsSource,'dashboard'); assert.equal(saved.retentionDays,90);
+  assert.equal((await (await request('/api/me')).json()).retentionDays,90);
+  const message=await create({recipient:'settings@example.com'}); const id=message.message.id;
+  assert.equal((await request(`/api/messages/${id}/links`,'POST',{label:'Partner',destination:'https://partner.example/a'})).status,201);
+  assert.equal((await request(`/api/messages/${id}/links`,'POST',{label:'Team site',destination:'https://sponsor.frc11096.org/'})).status,400);
+  assert.equal((await request('/api/admin/settings','PUT',{linkHosts:'*'})).status,200);
+  assert.equal((await request(`/api/messages/${id}/links`,'POST',{label:'Anywhere',destination:'https://anywhere.example/'})).status,201);
+  // Cleanup honours the configured window and records that it ran.
+  const old=await create({recipient:'old@example.com'});
+  await db.prepare('UPDATE messages SET created_at=? WHERE id=?').bind(Date.now()-100*86400000,old.message.id).run();
+  const worker=await mf.getWorker(); await worker.scheduled({cron:'17 10 * * *'});
+  assert.equal((await request(`/api/messages/${old.message.id}`)).status,404);
+  assert.equal((await request(`/api/messages/${id}`)).status,200);
+  const overview=await (await request('/api/admin/overview')).json();
+  assert.ok(overview.lastCleanupAt>Date.now()-60000); assert.ok(overview.counts.conversations>=1);
+  assert.equal(overview.config.webhook,true); assert.equal('SMTP2GO_WEBHOOK_SECRET' in overview.config,false);
+  assert.ok(!JSON.stringify(overview).includes(webhookSecret));
+});
+test('administrators see and revoke any member’s assistant tokens', async () => {
+  const made = await (await request('/api/tokens','POST',{name:'Shared laptop'})).json();
+  const all = await (await request('/api/admin/tokens')).json();
+  assert.ok(all.tokens.some(t => t.id===made.id && t.owner==='preview@frc11096.org' && !('token_hash' in t)));
+  assert.equal((await request(`/api/admin/tokens/${made.id}`,'DELETE')).status,200);
+  assert.equal(await db.prepare('SELECT 1 FROM api_tokens WHERE id=?').bind(made.id).first(),null);
+});
+test('someone without access opening the dashboard gets a readable page', async () => {
+  const page = await mf.dispatchFetch('https://outreach.frc11096.org/team/',{headers:{accept:'text/html'}});
+  assert.equal(page.status,401);
+  assert.match(await page.text(),/ask a team administrator/);
 });

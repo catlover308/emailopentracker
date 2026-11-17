@@ -25,19 +25,24 @@ test('manifest avoids mailbox-wide, standalone send, draft-read and offline scop
   assert.equal(manifest.addOns.gmail.composeTrigger.draftAccess,'METADATA');
   assert.doesNotMatch(code,/GmailApp\.(sendEmail|getInboxThreads|getDrafts)|users\.messages\.send/);
 });
-function insertContext(){
+function insertContext(existing=true){
   const c=context(); const calls=[];
   c.api_=(method,path,data)=>{
     calls.push({method,path,data});
-    if(method==='get') return {message:{id:'draft-id',recipient:'test@example.com',company:'Test',subject:'Test'}};
-    if(path==='/api/messages') return {pixelHtml:'<img src="https://example.com/i/pixel.gif">',unsubscribeUrl:'https://example.com/u/preference'};
+    if(method==='get'&&path==='/api/suppressions') return {suppressions:[]};
+    if(method==='get'){
+      if(!existing){const error=new Error('Message not found.');error.status=404;throw error;}
+      return {message:{id:path.split('/').pop(),recipient:'test@example.com',company:'Test',subject:'Test',status:'prepared',tracking_enabled:1}};
+    }
+    if(path==='/api/messages') return {message:{id:data.id},pixelHtml:'<img src="https://example.com/i/pixel.gif">',unsubscribeUrl:'https://example.com/u/preference'};
     return {html:'<a href="https://example.com/l/link">Packet</a>'};
   };
   c.CardService={UpdateDraftBodyType:{INSERT_AT_END:'end',IN_PLACE_INSERT:'place'}};
   c.draftInsert_=(html,type)=>({html,type});
   return {c,calls};
 }
-const insertEvent=(inputs={})=>({gmail:{toRecipients:['test@example.com']},commonEventObject:{parameters:{id:'draft-id',recipient:'test@example.com'},formInputs:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,{stringInputs:{value:[v]}}]))}});
+const insertEvent=(inputs={},to=['test@example.com'],params={id:'draft-id',recipient:'test@example.com'})=>({gmail:{toRecipients:to},commonEventObject:{parameters:params,formInputs:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,{stringInputs:{value:[v]}}]))}});
+const registration=calls=>calls.find(call=>call.method==='post'&&call.path==='/api/messages').data;
 test('each insert button adds only its own item on one explicit message ID',()=>{
   const {c,calls}=insertContext();
   const link=c.insertTrackedLink(insertEvent({linkLabel:'Packet',linkUrl:'https://example.com/packet'}));
@@ -52,6 +57,26 @@ test('each insert button adds only its own item on one explicit message ID',()=>
   assert.throws(()=>c.insertTrackedLink(event),/recipients changed/);
   assert.throws(()=>c.insertPixel(event),/recipients changed/);
 });
+test('the open-tracking checkbox adds the pixel with the link only when ticked',()=>{
+  const {c}=insertContext();
+  const both=c.insertTrackedLink(insertEvent({linkLabel:'Packet',linkUrl:'example.com/packet',withPixel:'yes'}));
+  assert.match(both.html,/Packet<\/a><img/); assert.equal(both.type,'place');
+});
+test('the first insert registers tracking in one step, with a default label when none is typed',()=>{
+  const {c,calls}=insertContext(false);
+  c.insertTrackedLink(insertEvent({linkLabel:'Packet',linkUrl:'example.com/packet',company:' Harbor Machine Works '}));
+  const sent=registration(calls);
+  assert.equal(sent.id,'draft-id'); assert.equal(sent.recipient,'test@example.com'); assert.equal(sent.company,'Harbor Machine Works');
+  assert.match(sent.subject,/^Email, [A-Z][a-z]{2} \d{1,2}$/);
+  const typed=insertContext(false);
+  typed.c.insertPixel(insertEvent({subject:'Fall follow-up'}));
+  assert.equal(registration(typed.calls).subject,'Fall follow-up');
+});
+test('a retry on the same card keeps the first registration instead of conflicting with it',()=>{
+  const {c,calls}=insertContext(true);
+  c.insertPixel(insertEvent({subject:'Changed after a failed insert',company:'Changed'}));
+  assert.equal(registration(calls).subject,'Test'); assert.equal(registration(calls).company,'Test');
+});
 test('link insert adds https:// when the scheme is missing',()=>{
   const {c,calls}=insertContext();
   c.insertTrackedLink(insertEvent({linkLabel:'Packet',linkUrl:' sponsor.frc11096.org '}));
@@ -59,39 +84,37 @@ test('link insert adds https:// when the scheme is missing',()=>{
   c.insertTrackedLink(insertEvent({linkLabel:'Packet',linkUrl:'http://sponsor.frc11096.org'}));
   assert.equal(calls.filter(call=>call.path.endsWith('/links'))[1].data.destination,'http://sponsor.frc11096.org');
 });
-test('link insert requires text and destination instead of using defaults',()=>{
-  const {c}=insertContext();
+test('link insert requires text and destination, and registers nothing when they are missing',()=>{
+  const {c,calls}=insertContext(false);
   assert.throws(()=>c.insertTrackedLink(insertEvent()),/link text/);
   assert.throws(()=>c.insertTrackedLink(insertEvent({linkLabel:'Packet'})),/link text/);
+  assert.equal(calls.length,0);
 });
-test('group emails are labelled, check every address against suppressions, and hide the preferences button',()=>{
-  const c=context(); const posts=[]; let suppressed=[];
-  c.api_=(method,path,data)=>{
-    if(path==='/api/suppressions') return {suppressions:suppressed.map(recipient=>({recipient}))};
-    posts.push(data); return {message:{id:'g1',recipient:'a@example.com',subject:data.subject,status:'prepared'}};
-  };
-  c.trackingCard_=(result,group)=>({result,group});
-  c.notification_=error=>({error});
-  c.CardService={newActionResponseBuilder:()=>({setNavigation(value){this.navigation=value;return this;},build(){return this;}}),newNavigation:()=>({pushCard(value){this.card=value;return this;}})};
-  const event={gmail:{toRecipients:['b@example.com','a@example.com']},commonEventObject:{parameters:{id:'g1',recipient:'a@example.com',group:'a@example.com,b@example.com'},formInputs:{subject:{stringInputs:{value:['Thanks']}}}}};
-  const result=c.prepareTracking(event);
-  assert.equal(posts[0].subject,'[Group of 2] Thanks'); assert.equal(posts[0].recipient,'a@example.com');
-  assert.equal(result.navigation.card.group,'a@example.com,b@example.com');
-  suppressed=['b@example.com'];
-  assert.match(c.prepareTracking(event).error,/do-not-contact/);
+test('group emails are labelled, check every address against suppressions, and refuse the preferences button',()=>{
+  const params={id:'g1',recipient:'a@example.com',group:'a@example.com,b@example.com'};
+  const to=['b@example.com','a@example.com'];
+  const {c,calls}=insertContext(false);
+  c.insertPixel(insertEvent({subject:'Thanks'},to,params));
+  assert.equal(registration(calls).subject,'[Group of 2] Thanks'); assert.equal(registration(calls).recipient,'a@example.com');
+  assert.throws(()=>c.insertOptOut(insertEvent({},to,params)),/single-recipient/);
+  const blocked=insertContext(false); const inner=blocked.c.api_;
+  blocked.c.api_=(method,path,data)=>path==='/api/suppressions'?{suppressions:[{recipient:'b@example.com'}]}:inner(method,path,data);
+  assert.throws(()=>blocked.c.insertPixel(insertEvent({subject:'Thanks'},to,params)),/do-not-contact/);
   assert.ok(c.isGroupLabel_('[Group of 3] Thanks')); assert.ok(!c.isGroupLabel_('Thanks'));
 });
-test('resuming a prepared draft never creates a new record and rejects sent records',()=>{
-  const c=context(); const calls=[];
-  let message={id:'same-id',recipient:'test@example.com',status:'prepared',tracking_enabled:1};
-  c.api_=(method,path)=>{calls.push({method,path});return {message};};
-  c.trackingCard_=result=>result;
-  c.notification_=error=>({error});
-  c.CardService={newActionResponseBuilder:()=>({setNavigation(value){this.navigation=value;return this;},build(){return this;}}),newNavigation:()=>({pushCard(value){this.card=value;return this;}})};
-  const event={gmail:{toRecipients:['test@example.com']},commonEventObject:{parameters:{id:'same-id',recipient:'test@example.com'}}};
-  const result=c.resumeTracking(event);
-  assert.equal(result.navigation.card.message.id,'same-id');
-  assert.deepEqual(calls,[{method:'get',path:'/api/messages/same-id'}]);
-  message={...message,status:'active'};
-  assert.match(c.resumeTracking(event).error,/no longer available/);
+test('continuing an email reuses its record and rejects sent, foreign-recipient or missing records',()=>{
+  const {c,calls}=insertContext(true);
+  c.insertTrackedLink(insertEvent({target:'earlier-id',linkLabel:'Packet',linkUrl:'example.com'}));
+  assert.equal(registration(calls).id,'earlier-id');
+  assert.equal(calls.find(call=>call.path.endsWith('/links')).path,'/api/messages/earlier-id/links');
+  for(const change of [{status:'active'},{recipient:'someone-else@example.com'},{tracking_enabled:0},{subject:'[Group of 2] Test'}]){
+    const stale=insertContext(true); const inner=stale.c.api_;
+    stale.c.api_=(method,path,data)=>{const result=inner(method,path,data); if(method==='get') Object.assign(result.message,change); return result;};
+    assert.throws(()=>stale.c.insertPixel(insertEvent({target:'earlier-id'})),/no longer available/);
+    assert.ok(!stale.calls.some(call=>call.method==='post'));
+  }
+  assert.throws(()=>insertContext(false).c.insertPixel(insertEvent({target:'gone-id'})),/no longer available/);
+  const fresh=insertContext(false);
+  fresh.c.insertPixel(insertEvent({target:'new'}));
+  assert.equal(registration(fresh.calls).id,'draft-id');
 });

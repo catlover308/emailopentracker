@@ -8,11 +8,19 @@ The owner pilot is live at [outreach.frc11096.org/team/](https://outreach.frc110
 
 ## Use
 
-Compose normally in Gmail with one or more To recipients and no Cc/Bcc. Open the compose add-ons menu and select **Track sponsor email**. Enter an internal message label and prepare tracking. Then press the individual insert buttons you want, each of which is optional and adds one item: **Insert link at cursor** (needs link text and an https URL), **Insert open-tracking pixel** (rich text mode only), and, under **More options**, the email-preferences button (single-recipient emails only). Nothing is inserted automatically. With several To recipients, the record is labelled `[Group of N]` and opens and clicks cannot be attributed to a person; every address is checked against the do-not-contact list. Gmail closes the popup after each insertion. To insert another link into the same draft, reopen the add-on and explicitly select **Continue: [message label]**, then use the individual link-at-cursor action. Check the label carefully when multiple drafts share a recipient. The message label does not change the subject. Existing links are not silently rewritten.
+Compose normally in Gmail with one or more To recipients and no Cc/Bcc. Open the compose add-ons menu and select **Track sponsor email**. One card holds everything, and every item is optional:
 
-Send using Gmail's normal Send button. Then open the add-on home screen and select **I sent this in Gmail** to activate tracking. The add-on has no send interceptor or Sent Mail access: sent and replied statuses are manually recorded. Image requests before activation appear as draft previews and are excluded from totals. Requests made between sending and activation are also excluded. Do not reuse a tracking pixel/link in another email or forward; attribution follows the original opaque token, not a verified reader. Changing the recipient after insertion cannot be detected at send time.
+- **Insert link at cursor** needs link text and a destination (`https://` is added if missing). Tick **Also add open tracking** to insert the invisible image with the link in the same press.
+- **Insert open tracking** adds only the image, at the end of the email (rich text mode only).
+- Under **More options**, the email-preferences button (single-recipient emails only).
 
-The dashboard supports team-wide message search, an activity timeline, follow-up dates, manual reply records, archiving, tracking disablement, and a persistent do-not-contact list. It lists the latest 500 message records and 200 events per detail view. Follow-up dates are a queue, not automated sends or scheduled reminders.
+Tracking is registered on the first insert; there is no separate prepare step. Company and label are optional, and a blank label becomes the date (`Email, Nov 16`). Nothing is inserted automatically and existing links are not rewritten. With several To recipients, the record is labelled `[Group of N]` and signals cannot be attributed to a person; every address is checked against the do-not-contact list.
+
+Gmail closes the panel after each insert. Reopen it to add another item: if tracking was already added for the same recipients, the card asks **Which email is this?** and lists those records beside **A new email**. A record started in the last two hours is preselected; an older one never is, so an abandoned draft cannot silently absorb a new email. Check the choice when several drafts share a recipient.
+
+Send with Gmail's normal Send button, then choose **Mark sent**: in the add-on's side panel (unsent emails are listed first), on the dashboard under **Needs you**, or on the conversation's row. The add-on has no send interceptor or Sent Mail access: sent and replied are recorded by hand. Requests before that are treated as draft previews and excluded from totals; the dashboard shows how many arrived so a forgotten Mark sent is visible. Do not reuse a tracking image or link in another email or forward; attribution follows the original opaque token, not a verified reader. Changing the recipient after insertion cannot be detected at send time.
+
+The dashboard opens on what needs you (follow-ups due, tracking never marked sent, fresh link signals with no follow-up planned), the latest signals, and every conversation with a 14-day signal trail. It supports team-wide search, follow-up presets and snoozing, manual reply records, archiving, stopping tracking, a persistent do-not-contact list (administrators can remove an address), and access tokens for assistants. It lists the latest 500 message records and 200 events per detail view. Follow-up dates are a queue, not automated sends or scheduled reminders.
 
 Recipients see ordinary link text and no tracking badge. The actual first-party redirect URL is visible on hover and inspection. Pixel requests and redirect links remain detectable by email clients and privacy tools. Tracking is visually unobtrusive, not invisible to inspection.
 
@@ -29,7 +37,7 @@ npm run dev
 
 Open the printed loopback URL, normally `http://127.0.0.1:8787`. The explicit local banner indicates that the dashboard uses a development identity and no Google sign-in. This bypass requires both `APP_ENV=development` and an HTTP loopback host; production defaults to fail-closed authentication. Never deploy the development override.
 
-The **Try an example** button makes one fictional local record for `sponsor@example.com`, activates it, and loads its pixel. It sends no email. The backend has no email-sending endpoint. Local data lives in ignored `.wrangler/` storage.
+`npm run db:seed` replaces the local database contents with fictional sample conversations (reserved `.example` addresses). The **Add one example** button makes one more fictional record, marks it sent, and loads its pixel. Neither sends email. The backend has no email-sending endpoint. Local data lives in ignored `.wrangler/` storage.
 
 ```sh
 npm run check
@@ -37,25 +45,55 @@ npm test
 npm run deploy:check
 ```
 
-Tests use an isolated in-memory Miniflare/D1 instance, not the preview database or any production provider. They cover request authentication, CSRF, registration idempotency, pixel/cache behavior, scanner/proxy classification, redirect safety, opt-outs, ownership, SMTP2GO webhook import, retention, and recipient validation in the add-on. Live verification covers owner installation/OAuth, authenticated message registration, explicit draft continuation, combined markup insertion, normal Gmail sending, receipt at a controlled inbox, proxy-labeled pixel activity, link activity, follow-up dates, manual reply recording, recipient opt-out confirmation, and archive behavior. Opening the preference page alone did not suppress the address; confirmation added it to the do-not-contact list and disabled tracking. Links still redirected after opt-out/archive without adding another click. The real browser test also found and fixed a form-origin failure: the preference document now uses `Referrer-Policy: same-origin`, preserving origin checks without exposing its capability URL cross-origin. Gmail initially blocked external images in the test inbox; opening an email alone therefore produced no open until images were explicitly displayed. Provider events remain covered by isolated tests, not a live SMTP2GO connection.
+Tests use an isolated in-memory Miniflare/D1 instance, not the preview database or any production provider. They cover roles and team management, dashboard-managed settings, administrator overrides, the tracking hostname (both hosts serve tracking paths, the sponsor host serves nothing else), access tokens, the MCP tools, request authentication, CSRF, registration idempotency, pixel/cache behavior, scanner/proxy classification, redirect safety, opt-outs, ownership, SMTP2GO webhook import, retention, and recipient validation in the add-on. Live verification covers owner installation/OAuth, authenticated message registration, explicit draft continuation, combined markup insertion, normal Gmail sending, receipt at a controlled inbox, proxy-labeled pixel activity, link activity, follow-up dates, manual reply recording, recipient opt-out confirmation, and archive behavior. Opening the preference page alone did not suppress the address; confirmation added it to the do-not-contact list and disabled tracking. Links still redirected after opt-out/archive without adding another click. The real browser test also found and fixed a form-origin failure: the preference document now uses `Referrer-Policy: same-origin`, preserving origin checks without exposing its capability URL cross-origin. Gmail initially blocked external images in the test inbox; opening an email alone therefore produced no open until images were explicitly displayed. Provider events remain covered by isolated tests, not a live SMTP2GO connection.
 
 ## Deployment
 
 The deployed hostname is `outreach.frc11096.org`, bound only to this separate Worker. The team's apex/www site remains bound to `frc11096-site`. Production resource IDs and public OAuth/Access audience identifiers are in `wrangler.jsonc`; they are not credentials.
 
-For an equivalent deployment, create a dedicated D1 database, set its ID, apply `wrangler d1 migrations apply DB --remote`, and configure a custom-domain route. The owner pilot's D1 database is `frc11096-outreach`. Keep `APP_ENV=production`, `workers_dev=false`, and preview URLs disabled.
+For an equivalent deployment, create a dedicated D1 database, set its ID, apply `wrangler d1 migrations apply DB --remote` (run it again after pulling: `0003_api_tokens` adds the token table, `0004_roles_settings` adds roles, settings and the audit log; apply migrations before deploying the Worker that needs them), and configure a custom-domain route. The owner pilot's D1 database is `frc11096-outreach`. Keep `APP_ENV=production`, `workers_dev=false`, and preview URLs disabled.
 
 Configure a Cloudflare Access application for **only `/team` and its descendants**, with an allow policy restricted to intended accounts. The current pilot permits only the owner account. Set the public `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` values in Wrangler configuration. Enable HttpOnly cookies and leave cookie path enforcement off so the session cookie can reach `/api/*`. The Worker verifies JWT signatures, issuer, audience, expiry, and email domain, and also authenticates every dashboard asset. The root redirects to `/team/`.
 
-Tracking routes (`/i/*`, `/l/*`), preference confirmation (`/u/*`), branding, health, and the webhook receiver must be reachable without an Access login. `/api/*` also reaches the Worker directly, where a valid Google add-on ID token or signed Access session is required. No broad hostname bypass is needed. Set `GOOGLE_ADDON_AUDIENCE` to the Apps Script OAuth client ID. The Worker validates Google signatures, required expiry/issued-at/subject claims, audience, verified email, hosted domain, and the explicit `ALLOWED_SENDERS` allowlist; no Google refresh token is stored. Keep that allowlist aligned with the Access policy when adding a teammate.
+Tracking routes (`/i/*`, `/l/*`), preference confirmation (`/u/*`), branding, health, `/mcp`, and the webhook receiver must be reachable without an Access login. `/api/*` also reaches the Worker directly, where a valid Google add-on ID token or signed Access session is required. No broad hostname bypass is needed. Set `GOOGLE_ADDON_AUDIENCE` to the Apps Script OAuth client ID. The Worker validates Google signatures, required expiry/issued-at/subject claims, audience, verified email, hosted domain, and that the account is an owner (`ALLOWED_SENDERS`) or on the team list managed under **Team access**; no Google refresh token is stored.
 
 Run `npm run check`, `npm test`, and `npm run deploy:check`, then deploy with Wrangler. Verify the unauthenticated API returns 401, `/team/` requests login, and public tracking URLs do not redirect into login. After installing the Gmail add-on, send one controlled test message and inspect the actual received markup and resulting signals.
 
-`TRACKED_LINK_HOSTS` is a comma-separated list of exact destination hosts, or `*` to allow any public HTTPS host (the current owner-pilot setting). Credentials, custom ports, localhost/IP addresses, nested tracking links and deceptive URL labels are rejected either way; existing links retain their stored targets.
+`TRACKED_LINK_HOSTS` is the default for link destinations until an administrator saves **Settings → Link destinations**, which then takes over: a comma-separated list of exact destination hosts, or `*` to allow any public HTTPS host (the current owner-pilot setting). Credentials, custom ports, localhost/IP addresses, nested tracking links (on either hostname) and deceptive URL labels are rejected either way; ordinary sponsor-site pages are valid destinations; existing links retain their stored targets.
 
 SMTP2GO remains optional and unconfigured in the owner pilot. To activate its receiver, create a random 32+ character bearer token and store it as the `SMTP2GO_WEBHOOK_SECRET` Worker secret, then configure that Authorization header and JSON events in SMTP2GO. A working webhook alone does not route Gmail mail through the provider.
 
 Never put credentials in URLs, source, browser JavaScript, Git, or command arguments. Public tracking URLs contain random UUID capabilities with no recipient address embedded in them.
+
+## Administration
+
+Everything below is done on the dashboard; none of it needs a deploy.
+
+- **Team access** (administrators): add one or many `@frc11096.org` addresses as a member or administrator, change a role, or remove someone. Removal ends add-on, dashboard and MCP access and deletes the person's tokens; their conversations stay on record. Each row shows how much the person has tracked and whether they hold tokens. Senders who no longer have access are listed separately.
+- **Settings** (administrators): link destinations, record retention (30 to 730 days, default 180), every assistant token on the team with revoke, service status (stored counts, which sign-ins are configured, last cleanup), and the administrator activity log (last 100 changes, kept a year).
+- **Conversations**: an administrator can archive or stop tracking a conversation someone else sent. Nothing else about another person's conversation can be changed, and the MCP endpoint never gets this override.
+
+Owners are the accounts in `ALLOWED_SENDERS`. They are always administrators and cannot be changed from the dashboard, so a mistake on the Team page cannot lock the team out. Nobody can change or remove their own access.
+
+Two things remain outside the dashboard. The Cloudflare Access policy in front of `/team` decides who reaches the sign-in at all: to make **Team access** the only list to maintain, set that policy to allow every `@frc11096.org` address; the Worker still refuses anyone who is not an owner or on the team list. And each person installs the Gmail add-on themselves (see below).
+
+## Tracking hostname
+
+New pixels, redirect links and preference links are issued on `TRACKING_ORIGIN` (`https://sponsor.frc11096.org`), the sponsor site's hostname. The dashboard, API, MCP endpoint and add-on stay on `PUBLIC_ORIGIN` (`https://outreach.frc11096.org`).
+
+Three path routes (`sponsor.frc11096.org/l/*`, `/i/*`, `/u/*`) send only those paths to this Worker; a path route takes precedence over the sponsor site's own binding, and every other path still reaches the sponsor site. The Worker answers 404 for anything else on that hostname. The sponsor hostname must stay proxied through Cloudflare, and the sponsor site must not use those three path prefixes itself.
+
+Nothing issued earlier changes. Tokens are host-independent and `outreach.frc11096.org` keeps serving `/l/`, `/i/` and `/u/`, so emails sent before the move keep working and keep counting. Keep that hostname bound for as long as old emails matter. To move back, delete `TRACKING_ORIGIN`; leave the routes in place so links issued on the sponsor hostname survive.
+
+## MCP server
+
+`POST https://outreach.frc11096.org/mcp` is a stateless Model Context Protocol server (Streamable HTTP, JSON responses). Create a personal access token on the dashboard under **Assistants**; it is shown once and stored only as a SHA-256 digest. For Claude Code:
+
+```sh
+claude mcp add --transport http outreach https://outreach.frc11096.org/mcp --header "Authorization: Bearer otr_..."
+```
+
+A token acts as its owner: it reads the shared team records and can change only that person's conversations. Tools: `list_conversations`, `get_conversation`, `list_follow_ups`, `recent_activity`, `prepare_tracked_email`, `add_tracked_link`, `update_conversation` (sent, replied, archived, follow-up date, stop tracking), `list_do_not_contact`, `add_do_not_contact`. There is no send tool; the server returns HTML for a client to place in an email it sends some other way. Tokens cannot create tokens or reach `/api/*`. Removing a teammate deletes their tokens, and a token whose owner is no longer approved is refused. `/mcp` is outside the Access-protected `/team` path and is authenticated by the Worker.
 
 ## Gmail add-on installation
 
@@ -85,9 +123,9 @@ An open signal is a request for a 1 × 1 transparent GIF. Gmail image proxies an
 
 Repeated requests for a token with the same confidence class are coalesced into one event per minute. This controls noise, so totals are approximate signal counts, not exact open/click counts. Forwarded emails reuse the original tokens. A single-recipient compose rule improves attribution but cannot identify who actually loaded a forwarded email.
 
-The app stores sender/recipient metadata, company, an internal subject label, timestamps, link destinations, classification, and follow-up state. It does not store message bodies, IP addresses, raw user agents, or Gmail access/refresh tokens. Cloudflare and Google may have their own platform request logs; this statement concerns application storage. Every authenticated team user can view the shared records; only the sender can edit their message status or links.
+The app stores sender/recipient metadata, company, an internal subject label, timestamps, link destinations, classification, and follow-up state. It does not store message bodies, IP addresses, raw user agents, or Gmail access/refresh tokens. Cloudflare and Google may have their own platform request logs; this statement concerns application storage. Every authenticated team user can view the shared records; only the sender can edit their message status or links, except that an administrator can archive a teammate's conversation or stop its tracking.
 
-Daily cleanup removes message metadata/events after 180 days. Bare redirect mappings survive without their message association or label, keeping old links usable. These retained destinations can themselves contain whatever query parameters were present in the original URL. Suppressions persist. Archiving disables tracking but keeps links working. Opt-out GET is inert so scanners cannot unsubscribe someone; the confirmation POST adds the address to the team's do-not-contact list. That list blocks this tool's registration, not manual mail sent outside the tool.
+Daily cleanup removes message metadata/events after the retention period (180 days unless changed under Settings). Bare redirect mappings survive without their message association or label, keeping old links usable. These retained destinations can themselves contain whatever query parameters were present in the original URL. Suppressions persist. Archiving disables tracking but keeps links working. Opt-out GET is inert so scanners cannot unsubscribe someone; the confirmation POST adds the address to the team's do-not-contact list. That list blocks this tool's registration, not manual mail sent outside the tool.
 
 ## Primary references
 

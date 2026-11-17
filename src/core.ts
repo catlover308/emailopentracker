@@ -37,6 +37,25 @@ export function destination(value: unknown, allowedHosts?: string): string {
   return url.href;
 }
 
+// Tracking URLs may live on a different hostname from the dashboard and API.
+// Without TRACKING_ORIGIN they stay on the public origin.
+export function trackingOrigin(env: {PUBLIC_ORIGIN: string; TRACKING_ORIGIN?: string}): string {
+  return env.TRACKING_ORIGIN || env.PUBLIC_ORIGIN;
+}
+
+// True when a destination is itself one of this service's pixel, redirect or
+// preference URLs. The rest of the tracking hostname (the sponsor site) is a
+// normal destination.
+export function isTrackingUrl(target: string, env: {PUBLIC_ORIGIN: string; TRACKING_ORIGIN?: string}): boolean {
+  const url = new URL(target);
+  if (url.origin === env.PUBLIC_ORIGIN) return true;
+  return url.origin === trackingOrigin(env) && /^\/[ilu]\//.test(url.pathname);
+}
+
+export function decodePath(value: string): string {
+  try { return decodeURIComponent(value); } catch { throw new HttpError(400, 'Invalid address.'); }
+}
+
 export function escapeHtml(input: string): string {
   return input.replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]!));
 }
@@ -55,6 +74,12 @@ export function confidence(request: Request): 'automated' | 'proxy' | 'unverifie
 }
 
 export async function readJson(request: Request): Promise<Record<string, unknown>> {
+  const parsed = await readJsonValue(request);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new HttpError(400, 'Invalid JSON object.');
+  return parsed as Record<string, unknown>;
+}
+
+export async function readJsonValue(request: Request): Promise<unknown> {
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
     throw new HttpError(415, 'Use application/json.');
   }
@@ -72,11 +97,8 @@ export async function readJson(request: Request): Promise<Record<string, unknown
   const bytes = new Uint8Array(length);
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-  try {
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
-    return parsed as Record<string, unknown>;
-  } catch { throw new HttpError(400, 'Invalid JSON object.'); }
+  try { return JSON.parse(new TextDecoder().decode(bytes)) as unknown; }
+  catch { throw new HttpError(400, 'Invalid JSON object.'); }
 }
 
 export function json(value: unknown, status = 200): Response {
@@ -87,6 +109,7 @@ export const MESSAGE_SELECT = `SELECT m.*,
   (SELECT COUNT(*) FROM events e WHERE e.message_id=m.id AND e.kind='open' AND e.confidence IN ('unverified','proxy','provider')) AS opens,
   (SELECT COUNT(*) FROM events e WHERE e.message_id=m.id AND e.kind='click' AND e.confidence IN ('unverified','provider')) AS clicks,
   (SELECT COUNT(*) FROM events e WHERE e.message_id=m.id AND e.confidence='automated') AS automated,
+  (SELECT COUNT(*) FROM events e WHERE e.message_id=m.id AND e.confidence='preview') AS previews,
   (SELECT MAX(occurred_at) FROM events e WHERE e.message_id=m.id AND e.confidence NOT IN ('preview','automated')) AS last_activity_at,
   (SELECT kind FROM events e WHERE e.message_id=m.id AND e.kind IN ('delivered','bounce','spam','reject','unsubscribe') ORDER BY occurred_at DESC, rowid DESC LIMIT 1) AS delivery_status,
   EXISTS(SELECT 1 FROM suppressions s WHERE s.recipient=m.recipient) AS suppressed

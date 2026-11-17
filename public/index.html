@@ -6,60 +6,207 @@
   <meta name="color-scheme" content="light">
   <title>Outreach · Team 11096</title>
   <link rel="icon" href="/brand.svg" type="image/svg+xml">
+  <link rel="preload" href="./fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <aside class="sidebar">
-    <a href="/" class="brand"><img src="/brand.svg" alt="" width="38" height="38"><span>Outreach<small>TEAM 11096 · Δt</small></span></a>
-    <div class="nav-label">SPONSOR RELATIONS</div>
-    <nav aria-label="Main navigation">
-      <button class="nav-item selected" data-view="overview"><span aria-hidden="true">▦</span> Overview</button>
-      <button class="nav-item" data-view="followups"><span aria-hidden="true">◷</span> Follow-ups <span id="due-badge" class="nav-count">0</span></button>
-      <button class="nav-item" data-view="suppressions"><span aria-hidden="true">⊘</span> Do not contact</button>
-      <button class="nav-item" data-view="team" id="team-nav" hidden><span aria-hidden="true">☺</span> Team access</button>
-      <button class="nav-item" data-view="setup"><span aria-hidden="true">⚙</span> Workspace setup</button>
-    </nav>
-    <div class="sidebar-note"><span class="small-dot"></span> Built for conversations.<p>Compose in Gmail.<br>Keep the team in the loop.</p></div>
-    <div class="account"><span class="avatar">Δ</span><div>Team workspace<small id="account-email">Checking access…</small></div></div>
-  </aside>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9.5 3.6 3.4A1 1 0 0 1 4.6 2.7h6.8a1 1 0 0 1 1 .7L14 9.5v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM2 9.5h3.5l.8 1.6h3.4l.8-1.6H14"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.5"/></symbol>
+    <symbol id="i-block" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="m3.9 3.9 8.2 8.2"/></symbol>
+    <symbol id="i-team" viewBox="0 0 16 16"><circle cx="6" cy="5.6" r="2.4"/><path d="M1.8 13.2c.3-2.3 2-3.6 4.2-3.6s3.9 1.3 4.2 3.6M10.4 3.4a2.3 2.3 0 0 1 0 4.4M12 9.9c1.3.5 2.1 1.6 2.3 3.3"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 16 16"><path d="M5.5 2v3M10.5 2v3M4 5h8v2.5a4 4 0 0 1-8 0zM8 11.5V14"/></symbol>
+    <symbol id="i-book" viewBox="0 0 16 16"><path d="M8 4.2C6.6 3.2 4.6 2.9 2.5 3.1v9.2c2.1-.2 4.1.1 5.5 1.1 1.4-1 3.4-1.3 5.5-1.1V3.1C11.4 2.9 9.4 3.2 8 4.2zM8 4.2v9.2"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 16 16"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.4 10.4 3.1 3.1"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 2.500V5H11"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 16 16"><path d="M2.5 4.500h11M2.5 8h11M2.5 11.500h11"/></symbol>
+    <symbol id="i-out" viewBox="0 0 16 16"><path d="M6.5 3.500h6v6M12.5 3.5 5 11"/></symbol>
+    <symbol id="i-close" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  </svg>
 
-  <div class="shell">
-    <header class="topbar"><span>Team workspace <span class="slash">/</span> <span id="breadcrumb">Overview</span></span><div><span class="connection"><span class="small-dot"></span> Gmail add-on workflow</span><button id="refresh" class="icon-button" aria-label="Refresh activity">↻</button></div></header>
-    <main>
-      <div id="local-banner" class="local-banner" hidden>LOCAL PREVIEW <span>Gmail add-on not installed. No emails are sent by this application.</span><button id="demo">Try an example</button></div>
+  <div class="frame">
+    <aside class="sidebar" id="sidebar">
+      <a href="#/" class="brand"><img src="/brand.svg" alt="" width="28" height="28"><span>Outreach<small>Team 11096 sponsors</small></span></a>
+      <nav aria-label="Main navigation">
+        <a class="nav-item" href="#/" data-nav="overview"><svg class="icon"><use href="#i-inbox"/></svg>Conversations</a>
+        <a class="nav-item" href="#/followups" data-nav="followups"><svg class="icon"><use href="#i-clock"/></svg>Follow-ups due<span id="due-badge" class="nav-count" hidden></span></a>
+        <a class="nav-item" href="#/suppressions" data-nav="suppressions"><svg class="icon"><use href="#i-block"/></svg>Do not contact</a>
+        <div class="nav-group">Workspace</div>
+        <a class="nav-item" href="#/team" data-nav="team" id="team-nav" hidden><svg class="icon"><use href="#i-team"/></svg>Team access</a>
+        <a class="nav-item" href="#/settings" data-nav="settings" id="settings-nav" hidden><svg class="icon"><use href="#i-sliders"/></svg>Settings</a>
+        <a class="nav-item" href="#/assistants" data-nav="assistants"><svg class="icon"><use href="#i-plug"/></svg>Assistants</a>
+        <a class="nav-item" href="#/setup" data-nav="setup"><svg class="icon"><use href="#i-book"/></svg>How tracking works</a>
+      </nav>
+      <div class="account"><span class="avatar" id="account-initial" aria-hidden="true"></span><div><span id="account-name">Checking access</span><small id="account-email"></small></div></div>
+    </aside>
+
+    <header class="topbar">
+      <button id="menu" class="icon-button menu-button" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false"><svg class="icon"><use href="#i-menu"/></svg></button>
+      <span class="topbar-title" id="topbar-title">Conversations</span>
+      <label class="search"><svg class="icon"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search sponsors, addresses, labels" aria-label="Search conversations"></label>
+      <div class="topbar-right"><span id="last-refreshed" class="stamp"></span><button id="refresh" class="icon-button" aria-label="Refresh"><svg class="icon"><use href="#i-refresh"/></svg></button></div>
+    </header>
+
+    <main class="sheet" id="sheet">
+      <div id="local-banner" class="notice" hidden><span><strong>Local preview.</strong> This app never sends email. Sample data loads with <code>npm run db:seed</code>.</span><button id="demo" class="button">Add one example</button></div>
       <div id="error" class="error" role="alert" hidden></div>
 
       <section id="overview-view" class="view">
-        <div class="page-heading"><div><div class="eyebrow">RELATIONSHIPS, NOT READ RECEIPTS</div><h1>Every conversation counts.</h1><p>A shared view of your sponsor outreach, one email at a time.</p></div><a id="compose-gmail" class="primary-button" href="https://mail.google.com/mail/" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">＋</span> Compose in Gmail <span aria-hidden="true">↗</span></a></div>
-        <div class="metrics">
-          <article class="metric"><span>Active conversations</span><strong id="metric-active">0</strong><small>Marked sent by a team member</small></article>
-          <article class="metric"><span>Emails with open signals</span><strong id="metric-opens">0</strong><small>Includes image-proxy requests</small></article>
-          <article class="metric"><span>Emails with link activity</span><strong id="metric-clicks">0</strong><small>Known scanner requests excluded</small></article>
-          <article class="metric followup-metric"><span>Follow-ups due</span><strong id="metric-due">0</strong><small>A reason to pick up the conversation</small></article>
+        <div class="title-row">
+          <div><h1>Conversations</h1><p id="finding" class="finding">Loading the team’s outreach.</p></div>
+          <a id="compose-gmail" class="button primary" href="https://mail.google.com/mail/" target="_blank" rel="noopener noreferrer">Compose in Gmail<svg class="icon"><use href="#i-out"/></svg></a>
         </div>
-        <div class="section-heading"><h2>Conversations</h2><span id="message-count" class="muted">0 messages</span></div>
-        <div class="table-panel">
-          <div class="table-toolbar"><div class="filters" role="group" aria-label="Filter conversations"><button class="filter active" data-filter="all">All messages</button><button class="filter" data-filter="active">Active</button><button class="filter" data-filter="prepared">Prepared</button><button class="filter" data-filter="replied">Replied</button><button class="filter" data-filter="archived">Archived</button></div><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Find a sponsor…" aria-label="Search messages"></label></div>
-          <div class="table-scroll"><table><thead><tr><th>Sponsor / recipient</th><th>Conversation</th><th>Status</th><th>Signals</th><th>Last activity</th><th></th></tr></thead><tbody id="messages"></tbody></table></div>
-          <div id="empty" class="empty"><div class="envelope" aria-hidden="true">✉</div><h3>Your first conversation starts in Gmail.</h3><p>Open a draft, add one sponsor recipient, and choose<br>“Track sponsor email” from the compose add-ons menu.</p><button class="text-button" data-view="setup">Set up the Gmail add-on <span aria-hidden="true">→</span></button></div>
-          <div class="table-footer"><span><span class="small-dot"></span> Team activity · Latest 500 records</span><span id="last-refreshed">Waiting for first refresh</span></div>
+
+        <div class="row-2">
+          <section class="panel" aria-labelledby="needs-title">
+            <header class="panel-head"><h2 id="needs-title">Needs you</h2><a class="text-link" href="#/followups" id="needs-all" hidden>View all</a></header>
+            <ul id="needs" class="rows"></ul>
+          </section>
+          <section class="panel" aria-labelledby="recent-title">
+            <header class="panel-head"><h2 id="recent-title">Latest signals</h2><span class="legend"><span><i class="mark open"></i>Open</span><span><i class="mark click"></i>Link</span></span></header>
+            <ul id="recent" class="rows compact"></ul>
+          </section>
         </div>
-        <div class="signal-note"><span class="note-icon" aria-hidden="true">i</span><p><strong>A signal is a starting point.</strong> Image proxies can load pixels, and security tools can follow links. These counts do not prove a person read your email. Native Gmail sending does not expose delivery or bounce confirmations to this app.</p></div>
+
+        <section class="strip" aria-label="Last 30 days of sent email" id="funnel"></section>
+
+        <section aria-labelledby="all-title" class="list-section">
+          <div class="tabs-row">
+            <h2 id="all-title" class="visually-hidden">All conversations</h2>
+            <div class="tabs" role="group" aria-label="Filter by status" id="tabs"></div>
+            <label class="check"><input type="checkbox" id="mine"> Only mine</label>
+          </div>
+          <div class="table-scroll">
+            <table id="table">
+              <thead><tr><th>Sponsor</th><th>Email</th><th>Status</th><th>Last 14 days</th><th class="num">Opens</th><th class="num">Links</th><th>Last signal</th><th><span class="visually-hidden">Action</span></th></tr></thead>
+              <tbody id="messages"></tbody>
+            </table>
+          </div>
+          <p id="empty" class="empty" hidden></p>
+          <p class="fine-print">A signal is a request for the tracking image or link, not proof that a person read the email. Image proxies load images and security scanners follow links; known scanners are left out of these counts. Showing the latest 500 conversations.</p>
+        </section>
       </section>
 
-      <section id="followups-view" class="view" hidden><div class="page-heading"><div class="eyebrow">PICK UP THE CONVERSATION</div><h1>Follow-ups</h1><p>Dates set by the team. Recording a reply clears it from this queue.</p></div><div id="followups" class="followup-list"></div></section>
-      <section id="suppressions-view" class="view" hidden><div class="page-heading"><div class="eyebrow">SHARED TEAM RECORD</div><h1>Do not contact</h1><p>New tracking is blocked for these addresses. Existing tracking is disabled.</p></div><form id="suppression-form" class="suppression-form"><label>Email address<input name="recipient" type="email" required placeholder="contact@example.com"></label><label>Reason<input name="reason" required maxlength="300" placeholder="Asked us not to follow up"></label><button class="primary-button" type="submit">Add to list</button></form><div id="suppressions" class="simple-list"></div><p class="fine-print">This list applies to this tool. It cannot prevent someone from sending an ordinary email directly in Gmail.</p></section>
-      <section id="team-view" class="view" hidden><div class="page-heading"><div class="eyebrow">ADMINISTRATORS ONLY</div><h1>Team access</h1><p>Approved teammates can use the Gmail add-on. Dashboard sign-in is still controlled by the Cloudflare Access policy.</p></div><form id="team-form" class="suppression-form"><label>Team email address<input name="email" type="email" required placeholder="name@frc11096.org"></label><button class="primary-button" type="submit">Add teammate</button></form><div id="team-list" class="simple-list"></div></section>
-      <section id="setup-view" class="view" hidden><div class="page-heading"><div class="eyebrow">GOOGLE WORKSPACE</div><h1>Gmail is still your desk.</h1><p>The sidebar adds tracking to the email you are already writing.</p></div>
-        <div class="setup-grid"><article class="setup-card"><span class="setup-number">01</span><h2>Use your team account</h2><p>Compose with your team Google Workspace account. The owner pilot already has the Outreach add-on installed; other teammates need their own installation and approved workspace access.</p><p>Only approved accounts can view team records. Recipients can open sponsorship links without signing in.</p></article><article class="setup-card"><span class="setup-number">02</span><h2>Prepare a draft in Gmail</h2><p>Add one or more To recipients (no Cc/Bcc). Open the compose add-ons menu, choose “Track sponsor email,” and give the conversation a label.</p><p>Then press the insert buttons you want: a tracked link, the open-tracking pixel, or the optional preferences button. Each adds one item and all are optional. With several recipients, activity can’t be attributed to a person. Use descriptive link text; existing links are not automatically rewritten.</p></article><article class="setup-card"><span class="setup-number">03</span><h2>Send, then activate</h2><p>Use Gmail’s normal Send button. Open the add-on home screen and choose “I sent this in Gmail.” Draft image requests are excluded until you activate tracking.</p><p>The sent status is your confirmation. This add-on does not read Sent Mail or watch for replies; record replies and follow-up dates here.</p></article><article class="setup-card"><span class="setup-number">＋</span><h2>Choose what to measure</h2><p>Link tracking is the default. Select the open-tracking pixel when you need approximate image-loading signals; blocked images and privacy proxies affect the result.</p><p>Tracking does not guarantee inbox placement or confirm delivery. Record bounces and requests to stop contact in the shared do-not-contact list.</p></article></div>
-        <div class="signal-note"><span class="note-icon" aria-hidden="true">i</span><p>No mailbox passwords, message bodies, raw IP addresses, or raw user agents are stored. Metadata and events are retained for 180 days. The do-not-contact list persists so old opt-outs are not forgotten.</p></div>
+      <section id="followups-view" class="view" hidden>
+        <div class="title-row"><div><h1>Follow-ups due</h1><p id="followups-finding" class="finding"></p></div></div>
+        <div id="followups" class="narrow"></div>
       </section>
-      <footer class="footer"><span>Δt · FIRST Robotics Competition · Team 11096</span><span>Small signals. Real relationships.</span></footer>
+
+      <section id="suppressions-view" class="view" hidden>
+        <div class="title-row"><div><h1>Do not contact</h1><p class="finding">Tracking can’t be started for these addresses, and their existing tracking is off.</p></div></div>
+        <div class="narrow">
+          <form id="suppression-form" class="inline-form">
+            <label>Email address<input name="recipient" type="email" required placeholder="contact@company.com" autocomplete="off"></label>
+            <label>Reason<input name="reason" required maxlength="300" placeholder="Asked us not to follow up"></label>
+            <button class="button primary" type="submit">Add to list</button>
+          </form>
+          <section class="panel"><ul id="suppressions" class="rows"></ul></section>
+          <p class="fine-print">This list covers this tool only. It can’t stop someone from writing to the address directly in Gmail.</p>
+        </div>
+      </section>
+
+      <section id="team-view" class="view" hidden>
+        <div class="title-row"><div><h1>Team access</h1><p id="team-finding" class="finding">Who can track sponsor email, open this dashboard and connect an assistant.</p></div></div>
+        <div class="narrow">
+          <form id="team-form" class="inline-form">
+            <label>Team email addresses<input name="emails" required placeholder="name@frc11096.org, another@frc11096.org" autocomplete="off" id="team-emails"></label>
+            <label class="fixed">Role<select name="role"><option value="member">Member</option><option value="admin">Administrator</option></select></label>
+            <button class="button primary" type="submit">Add to team</button>
+          </form>
+          <section class="panel"><ul id="team-list" class="rows"></ul></section>
+          <div id="team-former"></div>
+          <p class="fine-print">Members track email in Gmail, use this dashboard and create assistant tokens. Administrators also manage this page, Settings and removals from the do-not-contact list. Removing someone ends their access and revokes their tokens; the conversations they tracked stay. Two things sit outside this page: the Cloudflare Access sign-in in front of the dashboard must allow the person’s address, and each person installs the Gmail add-on themselves.</p>
+        </div>
+      </section>
+
+      <section id="settings-view" class="view" hidden>
+        <div class="title-row"><div><h1>Settings</h1><p class="finding">Team-wide rules, every assistant token, and the state of the service. Changes apply immediately and are listed under Administrator activity.</p></div></div>
+        <div class="settings">
+          <div class="setting">
+            <div class="setting-label"><h2>Link destinations</h2><p>Where a tracked link is allowed to send people. Links must always be public HTTPS addresses; links already in sent email keep their destination.</p></div>
+            <form class="well stack" id="hosts-form">
+              <label class="check"><input type="radio" name="mode" value="any"> Any public website</label>
+              <label class="check"><input type="radio" name="mode" value="listed"> Only these websites</label>
+              <textarea name="hosts" id="hosts-list" rows="4" placeholder="sponsor.frc11096.org&#10;frc11096.org" aria-label="Allowed websites, one per line" spellcheck="false"></textarea>
+              <div class="form-foot"><button class="button primary" type="submit">Save destinations</button><span class="hint" id="hosts-source"></span></div>
+            </form>
+          </div>
+          <div class="setting">
+            <div class="setting-label"><h2>Record retention</h2><p>Conversations and their signals are deleted this many days after tracking was added. The do-not-contact list is kept, and old links keep redirecting.</p></div>
+            <form class="well" id="retention-form">
+              <div class="inline-form flush"><label>Days to keep records<input name="days" id="retention-input" type="number" required inputmode="numeric"></label><button class="button primary" type="submit">Save retention</button></div>
+              <p class="hint" id="retention-hint"></p>
+            </form>
+          </div>
+          <div class="setting">
+            <div class="setting-label"><h2>Assistant tokens</h2><p>Every token on the team. Each acts as its owner. Revoke one that is lost or no longer needed; its owner can create another under Assistants.</p></div>
+            <div class="well"><ul id="all-tokens" class="rows inset first"></ul></div>
+          </div>
+          <div class="setting">
+            <div class="setting-label"><h2>Service</h2><p>What is stored and which parts are connected. Owners, hostnames and sign-in are set when the service is deployed.</p></div>
+            <div class="well"><dl id="system" class="facts"></dl></div>
+          </div>
+          <div class="setting">
+            <div class="setting-label"><h2>Administrator activity</h2><p>The last 100 changes to access, settings and the do-not-contact list, kept for a year.</p></div>
+            <div class="well"><ul id="audit" class="rows inset first"></ul></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="assistants-view" class="view" hidden>
+        <div class="title-row"><div><h1>Assistants</h1><p class="finding">Connect Claude or another MCP client to read the team’s outreach and prepare tracked emails as you.</p></div></div>
+        <div class="settings">
+          <div class="setting">
+            <div class="setting-label"><h2>Server address</h2><p>A Model Context Protocol server over HTTP. It can list conversations, signals and follow-ups, prepare tracking and tracked links, record sent and replied, and edit the do-not-contact list. It cannot send email.</p></div>
+            <div class="well"><div class="joined"><input id="mcp-endpoint" class="mono" readonly aria-label="MCP server address"><button class="button" data-copy="#mcp-endpoint">Copy</button></div></div>
+          </div>
+          <div class="setting">
+            <div class="setting-label"><h2>Access tokens</h2><p>Each token acts as you: it sees what you see and can change only the conversations you sent. A token is shown once. Removing a teammate revokes their tokens.</p></div>
+            <div class="well">
+              <form id="token-form" class="inline-form flush">
+                <label>Name this token<input name="name" required maxlength="80" placeholder="Claude on my laptop" autocomplete="off"></label>
+                <button class="button primary" type="submit">Create token</button>
+              </form>
+              <div id="token-created" class="created" hidden>
+                <p><strong>Copy this token now.</strong> It won’t be shown again.</p>
+                <div class="joined"><input id="token-secret" class="mono" readonly aria-label="New access token"><button class="button" data-copy="#token-secret">Copy</button></div>
+                <p>For Claude Code, run:</p>
+                <div class="joined"><input id="token-command" class="mono" readonly aria-label="Claude Code command"><button class="button" data-copy="#token-command">Copy</button></div>
+              </div>
+              <ul id="tokens" class="rows inset"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="setup-view" class="view" hidden>
+        <div class="title-row"><div><h1>How tracking works</h1><p class="finding">You write and send in Gmail. The add-on adds a tracked link or an open-tracking image to the email you are already writing.</p></div></div>
+        <div class="guide">
+          <ol class="steps">
+            <li><h2>Write the email in Gmail</h2><p>Use your team account. Add the sponsor in To and leave Cc and Bcc empty. With several To recipients, signals show for the group and can’t be tied to one person.</p></li>
+            <li><h2>Open “Track sponsor email”</h2><p>It is in the compose window’s add-ons menu. Click where the link should go, type the link text and address, and press Insert link at cursor. Tick the box to add open tracking with it. Gmail closes the panel after each insert; reopen it to add another link to the same email.</p></li>
+            <li><h2>Send, then mark it sent</h2><p>Press Gmail’s Send. Then choose Mark sent here under Needs you, or in the 11096 Outreach side panel in Gmail. Requests made before that are treated as your own draft previews and are not counted.</p></li>
+            <li><h2>Record what happens next</h2><p>The add-on can’t read your mailbox. When a sponsor replies, choose Got a reply. Set a follow-up date to bring a quiet conversation back to the top of this page.</p></li>
+          </ol>
+          <aside class="guide-notes">
+            <h2>What a signal means</h2>
+            <dl>
+              <dt><i class="mark open"></i>Open signal</dt><dd>The tracking image was requested. Gmail and Apple Mail fetch images through their own proxies, and blocked images produce nothing.</dd>
+              <dt><i class="mark click"></i>Link signal</dt><dd>A tracked link was requested. Known security scanners are separated out.</dd>
+            </dl>
+            <h2>What is stored</h2>
+            <p>Sender, recipient, company, your label, link addresses, timestamps and follow-up state, for <span id="retention-days">180</span> days. No message bodies, IP addresses, browser details or mailbox passwords. The do-not-contact list is kept.</p>
+            <h2>Where links point</h2>
+            <p>New links and images use <span class="mono" id="tracking-host">sponsor.frc11096.org</span>. Links in emails sent earlier keep working.</p>
+          </aside>
+        </div>
+      </section>
     </main>
   </div>
 
-  <dialog id="detail-dialog"><div class="dialog-header"><span class="eyebrow">CONVERSATION DETAILS</span><button id="close-detail" class="icon-button" aria-label="Close details">×</button></div><div id="detail-content"></div></dialog>
+  <dialog id="detail-dialog" aria-labelledby="detail-title"><button id="close-detail" class="icon-button dialog-close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button><div id="detail-content"></div></dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

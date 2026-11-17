@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --local --ip 127.0.0.1 --port 8787 --var APP_ENV:development --var PUBLIC_ORIGIN:http://127.0.0.1:8787",
+    "dev": "wrangler dev --local --ip 127.0.0.1 --port 8787 --local-upstream 127.0.0.1:8787 --upstream-protocol http --var APP_ENV:development --var PUBLIC_ORIGIN:http://127.0.0.1:8787 --var TRACKING_ORIGIN:http://127.0.0.1:8787",
     "db:local": "wrangler d1 migrations apply DB --local",
+    "db:seed": "wrangler d1 execute DB --local --file scripts/seed-local.sql",
     "types": "wrangler types --include-runtime false",
     "check": "tsc --noEmit",
     "build:worker": "esbuild src/index.ts --bundle --format=esm --platform=browser --outfile=dist/worker.js",

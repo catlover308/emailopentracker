@@ -1,28 +1,45 @@
 /** Native Gmail compose add-on. It never reads message bodies or sends mail. */
 function onHome() {
   try {
-    var response = api_('get', '/api/messages?mine=1');
-    var section = CardService.newCardSection()
-      .addWidget(paragraph_('Compose in Gmail, then choose <b>Track sponsor email</b> from the compose add-ons menu.'));
-    var messages = response.messages.slice(0, 8);
-    if (!messages.length) section.addWidget(paragraph_('No tracked messages yet.'));
-    messages.forEach(function (message) {
-      section.addWidget(CardService.newDecoratedText()
+    var messages = api_('get', '/api/messages?mine=1').messages;
+    var waiting = messages.filter(function (message) { return message.status === 'prepared' && message.tracking_enabled; }).slice(0, 6);
+    var recent = messages.filter(function (message) { return message.status === 'active' || message.status === 'replied'; }).slice(0, 8);
+    var builder = CardService.newCardBuilder()
+      .setHeader(CardService.newCardHeader().setTitle('11096 Outreach').setSubtitle('Sponsor conversations, in Gmail'));
+    if (waiting.length) {
+      // The step people forget: nothing counts until the email is marked sent.
+      var todo = CardService.newCardSection().setHeader('Sent these? Mark them')
+        .addWidget(paragraph_('Opens and clicks only count after you mark an email sent.'));
+      waiting.forEach(function (message) {
+        todo.addWidget(CardService.newDecoratedText()
+          .setTopLabel(escape_(message.company || message.recipient))
+          .setText(escape_(message.subject)).setWrapText(true)
+          .setBottomLabel(escape_('Prepared ' + ago_(message.created_at) + (message.previews ? ' · ' + message.previews + ' request(s) already, not counted' : '')))
+          .setButton(button_('Mark sent', 'markSent', {id: message.id})));
+      });
+      builder.addSection(todo);
+    }
+    var section = CardService.newCardSection().setHeader('Recent');
+    if (!recent.length) {
+      section.addWidget(paragraph_(waiting.length ? 'No sent emails yet.' : 'To track an email, open a draft and choose <b>Track sponsor email</b> from the compose add-ons menu.'));
+    }
+    recent.forEach(function (message) {
+      var text = CardService.newDecoratedText()
         .setTopLabel(escape_(message.company || message.recipient))
         .setText(escape_(message.subject)).setWrapText(true)
-        .setBottomLabel(escape_(message.status + ' · ' + message.opens + ' open signals · ' + message.clicks + ' click signals')));
-      if (message.status === 'prepared') {
-        section.addWidget(button_('I sent this in Gmail — activate tracking', 'markSent', {id: message.id}));
-      }
-      if (message.status === 'active') {
-        section.addWidget(button_('Record a reply', 'markReplied', {id: message.id}));
-      }
+        .setBottomLabel(escape_((message.status === 'replied' ? 'Replied' : 'Sent') + ' · ' + message.opens + ' open signals · ' + message.clicks + ' link signals'));
+      if (message.status === 'active') text.setButton(button_('Got a reply', 'markReplied', {id: message.id}));
+      section.addWidget(text);
     });
     section.addWidget(dashboardButton_());
-    return card_('11096 Outreach', 'Sponsor conversations, in Gmail', section);
+    return builder.addSection(section).build();
   } catch (error) { return errorCard_(error); }
 }
 
+/**
+ * One card does everything: pick what to add, press its button. Tracking is
+ * registered on the first insert, so there is no separate "prepare" step.
+ */
 function onCompose(e) {
   try {
     var draft = draftRecipients_(e);
@@ -30,115 +47,120 @@ function onCompose(e) {
     var group = draft.count > 1 ? draft.key : '';
     // Every compose card gets a separate ID. Never use one global "current draft"
     // property: two compose windows would attach tracking to the wrong person.
-    var id = Utilities.getUuid();
-    var section = CardService.newCardSection()
-      .addWidget(paragraph_(group
-        ? 'Tracking for <b>' + draft.count + ' recipients</b>: ' + escape_(draft.all.join(', ')) + '.<br><b>Opens and clicks will not be attributable to a person.</b> Activity shows for the group only (filed under ' + escape_(recipient) + '). For per-person tracking, send separate emails.'
-        : 'Tracking for <b>' + escape_(recipient) + '</b>.'));
+    var params = {id: Utilities.getUuid(), recipient: recipient, group: group};
     var prepared = api_('get', '/api/messages?mine=1').messages.filter(function (message) {
       return message.recipient === recipient && message.status === 'prepared' && message.tracking_enabled
         && isGroupLabel_(message.subject) === !!group;
-    }).slice(0, 5);
+    }).slice(0, 4);
+
+    var email = CardService.newCardSection()
+      .addWidget(paragraph_(group
+        ? 'Tracking for <b>' + draft.count + ' recipients</b>: ' + escape_(draft.all.join(', ')) + '.<br>Opens and clicks show for the group, not per person. For per-person tracking, send separate emails.'
+        : 'Tracking for <b>' + escape_(recipient) + '</b>.'));
     if (prepared.length) {
-      section.addWidget(paragraph_('Gmail closes this popup after inserting content. To add another link to the same draft, explicitly continue its prepared tracking below. Check the message label before choosing.'));
-      prepared.forEach(function (message) {
-        section.addWidget(button_('Continue: ' + message.subject, 'resumeTracking', {id: message.id, recipient: recipient, group: group}));
+      // Continuing is always a visible choice. It is preselected only for a
+      // draft started recently, where adding a second item is the likely reason
+      // the panel was reopened.
+      var resume = Date.now() - prepared[0].created_at < RESUME_WINDOW_MS;
+      var target = CardService.newSelectionInput().setType(CardService.SelectionInputType.RADIO_BUTTON)
+        .setFieldName('target').setTitle('Which email is this?');
+      prepared.forEach(function (message, index) {
+        target.addItem('Same email: ' + message.subject + ' (started ' + ago_(message.created_at) + ')', message.id, resume && index === 0);
       });
-      section.addWidget(paragraph_('For a different email, prepare separate tracking:'));
+      target.addItem('A new email', 'new', !resume);
+      email.addWidget(target);
     }
-    section
+    email
       .addWidget(CardService.newTextInput().setFieldName('company').setTitle('Company (optional)'))
-      .addWidget(CardService.newTextInput().setFieldName('subject').setTitle('Message label')
-        .setHint('For your records; this does not change the Gmail subject.'))
-      .addWidget(button_('Prepare tracking', 'prepareTracking', {id: id, recipient: recipient, group: group}))
-      .addWidget(paragraph_('Next screen: choose what to add (link or open pixel). Everything is optional.'))
+      .addWidget(CardService.newTextInput().setFieldName('subject').setTitle('Label (optional)')
+        .setHint('For the dashboard. Leave blank to use today’s date.'));
+
+    var link = CardService.newCardSection().setHeader('Tracked link')
+      .addWidget(paragraph_('Click in your email where the link should go.'))
+      .addWidget(CardService.newTextInput().setFieldName('linkLabel').setTitle('Text people click')
+        .setHint('For example: Sponsorship information'))
+      .addWidget(CardService.newTextInput().setFieldName('linkUrl').setTitle('Where it goes')
+        .setHint('For example: sponsor.frc11096.org'))
+      .addWidget(CardService.newSelectionInput().setType(CardService.SelectionInputType.CHECK_BOX)
+        .setFieldName('withPixel').addItem('Also add open tracking (invisible image)', 'yes', false))
+      .addWidget(button_('Insert link at cursor', 'insertTrackedLink', params))
+      .addWidget(paragraph_('Links already in your email are not tracked. To track one, delete it and insert it here.'));
+    var pixel = CardService.newCardSection().setHeader('Open tracking only')
+      .addWidget(paragraph_('Adds an invisible image at the end of the email. A rough signal: blocked images and privacy proxies affect it.'))
+      .addWidget(button_('Insert open tracking', 'insertPixel', params));
+    var prefs = CardService.newCardSection().setHeader('More options')
+      .setCollapsible(true).setNumUncollapsibleWidgets(0)
+      .addWidget(paragraph_('A button that lets the recipient opt out of future outreach. Never added unless you press this.'))
+      .addWidget(button_('Insert preferences button at cursor', 'insertOptOut', params));
+    var after = CardService.newCardSection().setHeader('After you send')
+      .addWidget(paragraph_('Gmail closes this panel after each insert. Reopen it to add another item to the same email. Once you press Send, open 11096 Outreach in the Gmail side panel and choose <b>Mark sent</b>. Nothing counts until you do.'))
       .addWidget(dashboardButton_());
-    return card_('Track sponsor email', group ? draft.count + ' recipients' : recipient, section);
+
+    var card = CardService.newCardBuilder()
+      .setHeader(CardService.newCardHeader().setTitle('Track sponsor email').setSubtitle(group ? draft.count + ' recipients' : recipient))
+      .addSection(email).addSection(link).addSection(pixel);
+    // The preference page suppresses one address, so it is not offered for group emails.
+    if (!group) card.addSection(prefs);
+    return card.addSection(after).build();
   } catch (error) { return errorCard_(error); }
 }
 
-function resumeTracking(e) {
-  try {
-    var params = parameters_(e);
-    assertRecipient_(e, params);
-    var result = api_('get', '/api/messages/' + params.id);
-    if (result.message.recipient !== params.recipient || result.message.status !== 'prepared' || !result.message.tracking_enabled) {
-      throw new Error('This tracking record is no longer available for draft insertion.');
-    }
-    return CardService.newActionResponseBuilder()
-      .setNavigation(CardService.newNavigation().pushCard(trackingCard_(result, params.group))).build();
-  } catch (error) { return notification_(error.message); }
-}
+var RESUME_WINDOW_MS = 2 * 60 * 60 * 1000;
 
-function prepareTracking(e) {
-  try {
-    var params = parameters_(e);
-    assertRecipient_(e, params);
+/**
+ * Returns the registration for the email this card is tracking, creating it on
+ * first use. The server call is idempotent per ID, so it also re-issues the
+ * same opaque pixel URL without storing it in properties or card parameters.
+ */
+function ensureTracking_(e, params) {
+  var chosen = input_(e, 'target');
+  var continuing = !!chosen && chosen !== 'new';
+  var id = continuing ? chosen : params.id;
+  var found = lookup_(id);
+  var company, subject;
+  if (found) {
+    if (found.recipient !== params.recipient || found.status !== 'prepared' || !found.tracking_enabled
+        || isGroupLabel_(found.subject) !== !!params.group) {
+      throw new Error('This tracking record is no longer available for draft insertion. Choose “A new email”.');
+    }
+    company = found.company; subject = found.subject;
+  } else {
+    if (continuing) throw new Error('This tracking record is no longer available for draft insertion. Choose “A new email”.');
     var draft = draftRecipients_(e);
-    var label = input_(e, 'subject').trim();
-    if (!label) throw new Error('Enter a message label for your records.');
+    company = input_(e, 'company').trim();
+    subject = input_(e, 'subject').trim() || defaultLabel_();
     if (draft.count > 1) {
       // The server suppresses per address and only knows the primary one, so check the rest here.
       var blocked = api_('get', '/api/suppressions').suppressions.map(function (row) { return row.recipient; });
       draft.all.forEach(function (address) {
         if (blocked.indexOf(address) !== -1) throw new Error(address + ' is on the do-not-contact list. Remove them before tracking this email.');
       });
-      label = '[Group of ' + draft.count + '] ' + label;
+      subject = '[Group of ' + draft.count + '] ' + subject;
     }
-    var result = api_('post', '/api/messages', {
-      id: params.id, recipient: params.recipient, company: input_(e, 'company'), subject: label
-    });
-    return CardService.newActionResponseBuilder()
-      .setNavigation(CardService.newNavigation().pushCard(trackingCard_(result, params.group)))
-      .build();
-  } catch (error) { return notification_(error.message); }
+  }
+  return api_('post', '/api/messages', {id: id, recipient: params.recipient, company: company, subject: subject});
 }
 
-function trackingCard_(result, group) {
-  var message = result.message;
-  var params = {id: message.id, recipient: message.recipient, group: group || ''};
-  var intro = CardService.newCardSection()
-    .addWidget(paragraph_('<b>' + escape_(message.subject) + '</b><br>' + escape_(group ? group.split(',').join(', ') : message.recipient)))
-    .addWidget(paragraph_(group ? '<b>Group email:</b> opens and clicks can’t be attributed to a person, only to this group.' : ''))
-    .addWidget(paragraph_('Click in your email where you want something, then press its button. Each button adds <b>one</b> item and every item is optional. Gmail closes this panel after each insert; reopen it from the compose add-ons menu and choose Continue.'));
-  var link = CardService.newCardSection().setHeader('1 · Tracked link (optional)')
-    .addWidget(paragraph_('Counts clicks. Skip this if your email has no link.'))
-    .addWidget(CardService.newTextInput().setFieldName('linkLabel').setTitle('Text people click')
-      .setHint('For example: Sponsorship information'))
-    .addWidget(CardService.newTextInput().setFieldName('linkUrl').setTitle('Where it goes')
-      .setHint('Any public https:// link, e.g. https://sponsor.frc11096.org/'))
-    .addWidget(button_('Insert link at cursor', 'insertTrackedLink', params))
-    .addWidget(paragraph_('Links already in your email are not tracked. To track one, delete it and insert it here.'));
-  var pixel = CardService.newCardSection().setHeader('2 · Open tracking (optional)')
-    .addWidget(paragraph_('Adds an invisible image at the end of the email. Only a rough signal: blocked images and privacy proxies affect it.'))
-    .addWidget(button_('Insert open-tracking pixel', 'insertPixel', params));
-  var prefs = CardService.newCardSection().setHeader('More options')
-    .setCollapsible(true).setNumUncollapsibleWidgets(0)
-    .addWidget(paragraph_('Email-preferences button. Lets the recipient opt out of future outreach. Never added unless you press this.'))
-    .addWidget(button_('Insert preferences button at cursor', 'insertOptOut', params));
-  var after = CardService.newCardSection().setHeader('Then')
-    .addWidget(paragraph_('Send with Gmail’s normal Send button, then open this add-on’s home screen and choose “I sent this in Gmail.” Gmail does not tell the add-on when you send, and nothing counts until you do. Insert each item once; the add-on cannot see your draft to catch duplicates. Do not reuse this tracking in another email or change the recipient.'));
-  var card = CardService.newCardBuilder()
-    .setHeader(CardService.newCardHeader().setTitle('Add tracking').setSubtitle(group ? 'Group email' : message.recipient))
-    .addSection(intro).addSection(link).addSection(pixel);
-  // The preference page suppresses one address, so it is not offered for group emails.
-  if (!group) card.addSection(prefs);
-  return card.addSection(after)
-    .addSection(CardService.newCardSection().addWidget(dashboardButton_())).build();
+function lookup_(id) {
+  try { return api_('get', '/api/messages/' + id).message; }
+  catch (error) { if (error.status === 404) return null; throw error; }
+}
+
+function defaultLabel_() { return 'Email, ' + new Date().toDateString().slice(4, 10).replace(' 0', ' '); }
+
+function ago_(timestamp) {
+  var minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
+  if (minutes < 2) return 'just now';
+  if (minutes < 60) return minutes + ' min ago';
+  if (minutes < 1440) return Math.floor(minutes / 60) + ' h ago';
+  return Math.floor(minutes / 1440) + ' d ago';
 }
 
 function insertPixel(e) {
   try {
     var params = parameters_(e);
     assertRecipient_(e, params);
-    var detail = api_('get', '/api/messages/' + params.id);
-    // Idempotent registration retrieves the same opaque pixel URL without storing
-    // that URL in user/script properties or a card's action parameters.
-    var result = api_('post', '/api/messages', {
-      id: params.id, recipient: params.recipient,
-      company: detail.message.company, subject: detail.message.subject
-    });
-    return draftInsert_(result.pixelHtml, CardService.UpdateDraftBodyType.INSERT_AT_END);
+    return draftInsert_(ensureTracking_(e, params).pixelHtml, CardService.UpdateDraftBodyType.INSERT_AT_END);
   } catch (error) { return failedInsert_(error); }
 }
 
@@ -151,10 +173,13 @@ function insertTrackedLink(e) {
     }
     var url = input_(e, 'linkUrl').trim();
     if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url;
-    var result = api_('post', '/api/messages/' + params.id + '/links', {
+    var tracking = ensureTracking_(e, params);
+    var result = api_('post', '/api/messages/' + tracking.message.id + '/links', {
       label: input_(e, 'linkLabel'), destination: url
     });
-    return draftInsert_(result.html, CardService.UpdateDraftBodyType.IN_PLACE_INSERT);
+    // The optional pixel rides along with the link, so the common case is one press.
+    var html = result.html + (input_(e, 'withPixel') === 'yes' ? tracking.pixelHtml : '');
+    return draftInsert_(html, CardService.UpdateDraftBodyType.IN_PLACE_INSERT);
   } catch (error) { return failedInsert_(error); }
 }
 
@@ -162,17 +187,13 @@ function insertOptOut(e) {
   try {
     var params = parameters_(e);
     assertRecipient_(e, params);
-    var detail = api_('get', '/api/messages/' + params.id);
-    var result = api_('post', '/api/messages', {
-      id: params.id, recipient: params.recipient,
-      company: detail.message.company, subject: detail.message.subject
-    });
-    return draftInsert_(emailPreferencesButton_(result.unsubscribeUrl),
+    if (params.group) throw new Error('The preferences button is for single-recipient emails.');
+    return draftInsert_(emailPreferencesButton_(ensureTracking_(e, params).unsubscribeUrl),
       CardService.UpdateDraftBodyType.IN_PLACE_INSERT);
   } catch (error) { return failedInsert_(error); }
 }
 
-function markSent(e) { return changeStatus_(e, 'active', 'Tracking activated. Sent status is recorded by you, not verified by Gmail.'); }
+function markSent(e) { return changeStatus_(e, 'active', 'Marked sent. Opens and clicks count from now.'); }
 function markReplied(e) { return changeStatus_(e, 'replied', 'Reply recorded.'); }
 
 function changeStatus_(e, status, text) {
@@ -190,7 +211,7 @@ function draftRecipients_(e) {
   var cc = gmail.ccRecipients || [];
   var bcc = gmail.bccRecipients || [];
   if (!to.length || cc.length || bcc.length) {
-    throw new Error('Add at least one To recipient and leave Cc/Bcc empty before preparing tracking.');
+    throw new Error('Add at least one To recipient and leave Cc and Bcc empty, then reopen this panel.');
   }
   var seen = {};
   to.forEach(function (raw) {
@@ -205,7 +226,7 @@ function draftRecipients_(e) {
 
 function assertRecipient_(e, params) {
   if (draftRecipients_(e).key !== (params.group || params.recipient)) {
-    throw new Error('The draft recipients changed. Reopen the compose add-on to prepare separate tracking.');
+    throw new Error('The draft recipients changed. Reopen this panel to track the new recipients.');
   }
 }
 
@@ -224,7 +245,11 @@ function api_(method, path, data) {
   var result;
   try { result = JSON.parse(response.getContentText()); }
   catch (_) { throw new Error('The tracking service returned an invalid response. Check its deployment and Access path rules.'); }
-  if (code < 200 || code >= 300) throw new Error(result.error || 'The tracking service is unavailable.');
+  if (code < 200 || code >= 300) {
+    var failure = new Error(result.error || 'The tracking service is unavailable.');
+    failure.status = code;
+    throw failure;
+  }
   return result;
 }
 

@@ -7,7 +7,16 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{"pattern": "outreach.frc11096.org", "custom_domain": true}],
+  "routes": [
+    {"pattern": "outreach.frc11096.org", "custom_domain": true},
+    // Public tracking paths only, on the sponsor site's hostname. A path route
+    // takes precedence over that site's own binding; every other path still
+    // reaches the sponsor site. outreach.frc11096.org keeps serving the same
+    // paths, so links and pixels in emails sent before the move still work.
+    {"pattern": "sponsor.frc11096.org/l/*", "zone_name": "frc11096.org"},
+    {"pattern": "sponsor.frc11096.org/i/*", "zone_name": "frc11096.org"},
+    {"pattern": "sponsor.frc11096.org/u/*", "zone_name": "frc11096.org"}
+  ],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
@@ -16,6 +25,7 @@
   "vars": {
     "APP_ENV": "production",
     "PUBLIC_ORIGIN": "https://outreach.frc11096.org",
+    "TRACKING_ORIGIN": "https://sponsor.frc11096.org",
     "ALLOWED_DOMAIN": "frc11096.org",
     "ALLOWED_SENDERS": "brycel@frc11096.org",
     "TRACKED_LINK_HOSTS": "*",
@@ -30,5 +40,5 @@
     "migrations_dir": "migrations"
   }],
   "triggers": { "crons": ["17 10 * * *"] },
-  "observability": { "enabled": true, "head_sampling_rate": 0.1 }
+  "observability": { "enabled": true, "head_sampling_rate": 1 }
 }
