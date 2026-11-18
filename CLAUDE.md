@@ -38,11 +38,12 @@ New test files must add each new migration to the migration list in `tests/*.tes
 - Only the sender can change a conversation. The one exception: from the dashboard API an administrator may archive it or turn its tracking off. `/mcp` never gets that override.
 - Settings saved in the dashboard (`settings` table: `link_hosts`, `retention_days`) override the wrangler defaults.
 - Tracking URLs are issued on `sponsor.frc11096.org` (`/l/`, `/i/`, `/u/` only); the same paths on `outreach.frc11096.org` must keep working for old emails.
-- The app never sends email and stores no message bodies, IPs or user agents.
+- The app never sends email and stores no message bodies, IPs or user agents. The add-on reads Gmail (`gmail.readonly`, `gmail.compose`) to track whole drafts and detect sending, replies and bounces, but sends the service only IDs, times and kinds. `tests/addon.test.mjs` forbids send/delete/modify calls.
+- Signals within 3 minutes of `sent_at` are flagged automated. Requests before sending is known are `preview` with a `held` class, restored when the add-on reports an earlier send time.
 - Administrative changes write an `audit_log` row.
 
 ## Open items (as of 2026-11-16)
 
 - The Cloudflare Access policy for `/team` allows only the owner. Until it allows all `@frc11096.org` addresses, people added under Team access cannot open the dashboard (add-on and tokens work).
-- `addon/Code.gs` in the repo is newer than the Apps Script project until it is pasted in.
+- `addon/Code.gs` and `addon/appsscript.json` in the repo are newer than the Apps Script project until pasted in. The new version needs re-authorization (Gmail read and compose scopes) and the Gmail advanced service. Hourly triggers and `ScriptApp.getIdentityToken()` from a trigger are unverified in production.
 - The signed-in production dashboard (Team access, Settings) was verified locally only, not in production.

@@ -21,7 +21,7 @@ export interface Ops {
 
 const INSTRUCTIONS = `Team 11096 sponsor outreach tracker. Conversations are sponsor emails sent from Gmail with a tracked link, an open pixel, or both.
 Signals are hints, not proof: image proxies load pixels and security scanners follow links, so an open or click does not confirm a person read the email. Say "open signal" and "link signal", never "they read it".
-Statuses: prepared (tracking created, not yet marked sent; nothing counts), sent (active), replied, archived. Sent and replied are recorded by the sender; Gmail is not consulted.
+Statuses: prepared (tracking created, not sent yet; nothing counts), sent (active), replied, archived. The sender's Gmail add-on detects sending, replies, automatic replies and bounces on its own (timeline confidence "gmail"). Senders can also record sent and replied by hand.
 Only the sender of a conversation can change it. Never contact an address on the do-not-contact list.
 This server does not send email. To track a new email: prepare_tracked_email, add_tracked_link for each link, place the returned HTML in the email body, send it yourself, then update_conversation with status "sent".`;
 

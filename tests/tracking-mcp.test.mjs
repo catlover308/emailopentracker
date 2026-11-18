@@ -13,7 +13,7 @@ before(async () => {
     d1Databases:['DB'],bindings:{APP_ENV:'development',PUBLIC_ORIGIN:origin,TRACKING_ORIGIN:sponsor,ALLOWED_DOMAIN:'frc11096.org',
       ALLOWED_SENDERS:'brycel@frc11096.org',TRACKED_LINK_HOSTS:'*'}}));
   db = await mf.getD1Database('DB');
-  for (const file of ['0001_initial','0002_team_members','0003_api_tokens','0004_roles_settings']) {
+  for (const file of ['0001_initial','0002_team_members','0003_api_tokens','0004_roles_settings','0005_gmail_sync']) {
     const sql = await readFile(`migrations/${file}.sql`,'utf8');
     for (const statement of sql.split(';').filter(s => s.trim())) await db.prepare(statement).run();
   }
@@ -22,6 +22,8 @@ after(async () => { if (mf) await mf.dispose(); });
 const browser = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
 const request = (path, method='GET', body, extra={}) => mf.dispatchFetch(origin+path,{method,redirect:'manual',cf:{asn:7922},
   headers:{'Content-Type':'application/json',Origin:origin,'X-Outreach-Action':'1','user-agent':browser,...extra},body:body===undefined?undefined:JSON.stringify(body)});
+// Moves the send time ten minutes back, past the 3-minute sending window.
+const backdate = id => db.prepare('UPDATE messages SET sent_at=sent_at-600000 WHERE id=?').bind(id).run();
 const flush = () => db.prepare('SELECT COUNT(*) AS count FROM events').first();
 let rpcId = 0;
 async function rpc(token, method, params) {
@@ -43,6 +45,7 @@ test('new tracking URLs use the sponsor hostname and both hostnames serve them',
   const link = await (await request(`/api/messages/${id}/links`,'POST',{label:'Sponsor packet',destination:`${sponsor}/`})).json();
   assert.ok(link.trackedUrl.startsWith(`${sponsor}/l/`));
   await request(`/api/messages/${id}`,'PATCH',{status:'active'});
+  await backdate(id);
   const path = new URL(link.trackedUrl).pathname;
   for (const host of [sponsor, team]) {
     const redirect = await mf.dispatchFetch(host+path,{redirect:'manual',cf:{asn:7922},headers:{'user-agent':browser}});
@@ -115,6 +118,7 @@ test('MCP initializes, lists tools, and runs the prepare → link → sent → f
   const sent = await tool(token,'update_conversation',{id,status:'sent',follow_up_at:'2027-01-05T17:00:00Z'});
   assert.equal(sent.conversation.status,'sent');
   assert.equal(sent.conversation.follow_up_at,'2027-01-05T17:00:00.000Z');
+  await backdate(id);
   await mf.dispatchFetch(link.tracked_url,{redirect:'manual',cf:{asn:7922},headers:{'user-agent':browser}}); await flush();
   const detail = await tool(token,'get_conversation',{id});
   assert.equal(detail.links[0].link_signals,1); assert.equal(detail.editable_by_me,true);

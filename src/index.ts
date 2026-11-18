@@ -8,6 +8,9 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const now = () => Date.now();
 const BURST_MS = 3000;
 const BURST_REASON = 'The image and other tracked links were requested within seconds, a scanner pattern.';
+const SENT_WINDOW_MS = 180000;
+// Same text as migrations/0005_gmail_sync.sql, which applied it to older events.
+const SENT_WINDOW_REASON = 'Within 3 minutes of sending: usually the sender viewing it, or a scan on delivery.';
 
 export default {
   async fetch(request: Request, env: RuntimeEnv, ctx: ExecutionContext): Promise<Response> {
@@ -117,6 +120,9 @@ async function route(request: Request, env: RuntimeEnv, ctx: ExecutionContext): 
     if (detail && request.method === 'PATCH') return json(await updateMessage(detail[1], await readJson(request), user, env, true));
     const link = path.match(/^\/api\/messages\/([\w-]{36})\/links$/);
     if (link && request.method === 'POST') return json(await createLink(link[1], await readJson(request), user.email, env), 201);
+    if (path === '/api/gmail/sync' && request.method === 'GET') return json(await gmailWork(user.email, env));
+    const found = path.match(/^\/api\/messages\/([\w-]{36})\/gmail$/);
+    if (found && request.method === 'POST') return json(await gmailReport(found[1], await readJson(request), user.email, env));
     if (path === '/api/suppressions' && request.method === 'GET') {
       const result = await env.DB.prepare('SELECT recipient, reason, created_at FROM suppressions ORDER BY created_at DESC LIMIT 500').all();
       return json({suppressions: result.results});
@@ -309,9 +315,9 @@ async function updateMessage(id: string, body: Record<string, unknown>, user: Us
   return {ok: true};
 }
 
-function eventStatement(env: RuntimeEnv, messageId: string, kind: string, certainty: string, timestamp: number, dedup: string, detail = '', linkId: string | null = null): D1PreparedStatement {
-  return env.DB.prepare('INSERT OR IGNORE INTO events (id,message_id,link_id,kind,occurred_at,confidence,detail,dedup_key) VALUES (?,?,?,?,?,?,?,?)')
-    .bind(crypto.randomUUID(), messageId, linkId, kind, timestamp, certainty, detail, dedup);
+function eventStatement(env: RuntimeEnv, messageId: string, kind: string, certainty: string, timestamp: number, dedup: string, detail = '', linkId: string | null = null, held: string | null = null): D1PreparedStatement {
+  return env.DB.prepare('INSERT OR IGNORE INTO events (id,message_id,link_id,kind,occurred_at,confidence,detail,dedup_key,held) VALUES (?,?,?,?,?,?,?,?,?)')
+    .bind(crypto.randomUUID(), messageId, linkId, kind, timestamp, certainty, detail, dedup, held);
 }
 
 async function recordSignal(request: Request, env: RuntimeEnv, kind: 'open' | 'click', token: string): Promise<void> {
@@ -323,10 +329,11 @@ async function recordSignal(request: Request, env: RuntimeEnv, kind: 'open' | 'c
   if (suppressed) return;
   const timestamp = now();
   const target = kind === 'click' ? token : null;
-  let certainty: string, reason: string;
-  if (row.status === 'prepared') { certainty = 'preview'; reason = ''; }
-  else ({confidence: certainty, reason} = classify(request, kind));
-  if (certainty !== 'automated' && certainty !== 'preview') {
+  let {confidence: certainty, reason} = classify(request, kind) as {confidence: string, reason: string};
+  if (certainty !== 'automated' && row.sent_at !== null && timestamp >= row.sent_at && timestamp < row.sent_at + SENT_WINDOW_MS) {
+    certainty = 'automated'; reason = SENT_WINDOW_REASON;
+  }
+  if (certainty !== 'automated' && row.status !== 'prepared') {
     // Link scanners request the pixel and every link of an email within a
     // moment of each other. A person reading and clicking does not. When that
     // pattern shows up, this request and the ones beside it are reclassified.
@@ -337,9 +344,103 @@ async function recordSignal(request: Request, env: RuntimeEnv, kind: 'open' | 'c
       await env.DB.batch(burst.results.map(e => env.DB.prepare("UPDATE events SET confidence='automated', detail=? WHERE id=?").bind(BURST_REASON, e.id)));
     }
   }
+  // Before the email is known to be sent, a request is a preview. Its own class
+  // is held, so it can be restored if Gmail shows the email had already gone out.
+  const held = row.status === 'prepared' ? certainty : null;
+  if (held) certainty = 'preview';
   // Rate-limit repeats in a one-minute bucket. No IPs, networks or raw user agents retained.
   const dedup = `${kind}:${token}:${certainty}:${Math.floor(timestamp / 60000)}`;
-  await eventStatement(env, row.id, kind, certainty, timestamp, dedup, reason, target).run();
+  await eventStatement(env, row.id, kind, certainty, timestamp, dedup, reason, target, held).run();
+}
+
+const GMAIL_KINDS: Record<string, string> = {
+  replied: 'Reply found in Gmail.',
+  auto_reply: 'Automatic reply found in Gmail (out of office or similar). Not counted as a reply.',
+  bounce: 'Bounce found in Gmail. The address was added to the do-not-contact list.',
+  delayed: 'Delivery delay notice found in Gmail. Gmail is still trying.',
+};
+
+/**
+ * What the add-on should look for in the sender's Gmail: emails that may have
+ * been sent, and sent emails whose threads may have replies. Markers are the
+ * tracking paths in the email body, which identify it in the Sent folder.
+ * Only the sender's own records are returned.
+ */
+async function gmailWork(owner: string, env: RuntimeEnv) {
+  const since = now() - 60 * 86400000;
+  const rows = (await env.DB.prepare(`SELECT * FROM messages WHERE owner=? AND source='gmail' AND created_at>=?
+    AND ((status='prepared' AND tracking_enabled=1) OR status='active') ORDER BY created_at DESC LIMIT 100`).bind(owner, since).all<Message>()).results;
+  const links = rows.length ? (await env.DB.prepare(`SELECT id, message_id FROM links WHERE message_id IN (${rows.map(() => '?').join(',')})`)
+    .bind(...rows.map(r => r.id)).all<{id: string, message_id: string}>()).results : [];
+  return {
+    me: owner, domain: env.ALLOWED_DOMAIN, trackingOrigin: trackingOrigin(env),
+    records: rows.map(r => ({
+      id: r.id, recipient: r.recipient, subject: r.subject, status: r.status, created_at: r.created_at, sent_at: r.sent_at,
+      thread_id: r.gmail_thread_id,
+      markers: [`/i/${r.pixel_token}.gif`, `/u/${r.unsubscribe_token}`, ...links.filter(l => l.message_id === r.id).map(l => `/l/${l.id}`)]
+    }))
+  };
+}
+
+/** Records what the add-on found in the sender's Gmail for one of their emails. */
+async function gmailReport(id: string, body: Record<string, unknown>, owner: string, env: RuntimeEnv) {
+  const message = await ownedMessage(id, owner, env);
+  if (message.status === 'archived') return {ok: true, status: message.status};
+  const time = (value: unknown, label: string) => {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < message.created_at - 86400000 || value > now() + 300000) throw new HttpError(400, `Invalid ${label} time.`);
+    return value;
+  };
+  const operations: D1PreparedStatement[] = [];
+  let status = message.status;
+  let sentAt = message.sent_at;
+  const sent = body.sent as Record<string, unknown> | undefined;
+  if (sent !== undefined) {
+    if (!sent || typeof sent !== 'object') throw new HttpError(400, 'Invalid sent report.');
+    const at = time(sent.at, 'sent');
+    const thread = textField(sent.thread_id, 'thread ID', 40);
+    if (!/^[0-9a-f]{6,40}$/i.test(thread)) throw new HttpError(400, 'Invalid thread ID.');
+    if (status === 'prepared') {
+      if (await env.DB.prepare('SELECT 1 FROM suppressions WHERE recipient=?').bind(message.recipient).first()) throw new HttpError(409, 'This recipient is suppressed.');
+      status = 'active'; sentAt = at;
+      operations.push(eventStatement(env, id, 'sent', 'gmail', at, `sent:${id}`, 'Found in Gmail Sent.'));
+    } else {
+      // Marked sent by hand after it actually went out: Gmail has the real time.
+      sentAt = Math.min(sentAt ?? at, at);
+    }
+    operations.push(env.DB.prepare("UPDATE messages SET status=?, sent_at=?, gmail_thread_id=? WHERE id=?").bind(status, sentAt, thread, id));
+    // Requests that came in after it really went out get the class they were
+    // held with, and the first minutes after sending are flagged as usual.
+    operations.push(env.DB.prepare(`UPDATE events SET
+        confidence=CASE WHEN held<>'automated' AND occurred_at<? THEN 'automated' ELSE held END,
+        detail=CASE WHEN held<>'automated' AND occurred_at<? THEN ? ELSE detail END
+      WHERE message_id=? AND confidence='preview' AND held IS NOT NULL AND occurred_at>=?`)
+      .bind(sentAt + SENT_WINDOW_MS, sentAt + SENT_WINDOW_MS, SENT_WINDOW_REASON, id, sentAt));
+  }
+  const found = body.events;
+  if (found !== undefined) {
+    if (!Array.isArray(found) || found.length > 20) throw new HttpError(400, 'Invalid Gmail events.');
+    for (const raw of found) {
+      if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Invalid Gmail event.');
+      const event = raw as Record<string, unknown>;
+      const kind = String(event.kind);
+      if (!(kind in GMAIL_KINDS)) throw new HttpError(400, 'Unsupported Gmail event.');
+      const at = time(event.at, 'event');
+      const ref = textField(event.ref, 'Gmail message ID', 40);
+      operations.push(eventStatement(env, id, kind, 'gmail', at, `gmail:${kind}:${ref}`, GMAIL_KINDS[kind]));
+      if (kind === 'replied' && status === 'active') {
+        status = 'replied';
+        operations.push(env.DB.prepare("UPDATE messages SET status='replied' WHERE id=? AND status='active'").bind(id));
+      }
+      if (kind === 'bounce') {
+        // A group email bounces per address. The add-on names it when the bounce does.
+        const address = event.address === undefined ? message.recipient : email(event.address);
+        operations.push(env.DB.prepare('INSERT OR IGNORE INTO suppressions (recipient,reason,created_at) VALUES (?,?,?)').bind(address, 'Bounced (found in Gmail)', now()),
+          env.DB.prepare('UPDATE messages SET tracking_enabled=0 WHERE recipient=?').bind(address));
+      }
+    }
+  }
+  if (operations.length) await env.DB.batch(operations);
+  return {ok: true, status};
 }
 
 async function suppress(recipient: string, reason: string, env: RuntimeEnv): Promise<void> {

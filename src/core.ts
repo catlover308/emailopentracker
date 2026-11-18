@@ -169,5 +169,5 @@ export interface Message {
   id: string; owner: string; recipient: string; company: string; subject: string;
   source: 'gmail' | 'smtp2go'; status: 'prepared' | 'active' | 'replied' | 'archived';
   created_at: number; sent_at: number | null; follow_up_at: number | null;
-  pixel_token: string; unsubscribe_token: string; provider_id: string | null; tracking_enabled: number;
+  pixel_token: string; unsubscribe_token: string; provider_id: string | null; tracking_enabled: number; gmail_thread_id: string | null;
 }

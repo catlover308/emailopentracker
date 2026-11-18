@@ -2,7 +2,7 @@ const $ = selector => document.querySelector(selector);
 const state = {messages: [], activity: [], filter: 'all', query: '', mine: false, user: null, view: 'overview', detail: null, refreshedAt: 0};
 const DAY = 86400000;
 const VIEWS = {overview: 'Conversations', followups: 'Follow-ups due', suppressions: 'Do not contact', team: 'Team access', settings: 'Settings', assistants: 'Assistants', setup: 'How tracking works'};
-const STATUS = {prepared: 'Not marked sent', active: 'Sent', replied: 'Replied', archived: 'Archived'};
+const STATUS = {prepared: 'Not sent yet', active: 'Sent', replied: 'Replied', archived: 'Archived'};
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const plural = (count, noun, many = `${noun}s`) => `${count} ${count === 1 ? noun : many}`;
@@ -72,7 +72,7 @@ function needs() {
     ...mine.filter(due).sort((a, b) => a.follow_up_at - b.follow_up_at).map(m => ({m, kind: 'due',
       line: `Follow-up was due ${until(m.follow_up_at)} · ${signalText(m)} since sending`})),
     ...mine.filter(waiting).filter(m => Date.now() - m.created_at > 30 * 60000 || m.previews).map(m => ({m, kind: 'unsent',
-      line: `Tracking added ${ago(m.created_at).toLowerCase()}, not marked sent${m.previews ? ` · ${plural(m.previews, 'request')} arrived and ${m.previews === 1 ? 'was' : 'were'} not counted` : ''}`})),
+      line: `Tracking added ${ago(m.created_at).toLowerCase()}, not found in Sent yet${m.previews ? ` · ${plural(m.previews, 'request')} arrived and ${m.previews === 1 ? 'was' : 'were'} not counted` : ''}`})),
     ...mine.filter(m => live(m) && !m.follow_up_at && lastClick.has(m.id) && Date.now() - lastClick.get(m.id).occurred_at < 3 * DAY).map(m => ({m, kind: 'warm',
       line: `Link signal ${ago(lastClick.get(m.id).occurred_at).toLowerCase()} and no follow-up planned`}))
   ];
@@ -88,7 +88,7 @@ function needRow({m, kind, line}) {
 }
 
 function trail(message, events) {
-  if (!message.sent_at) return '<span class="dash" title="Not marked sent">–</span>';
+  if (!message.sent_at) return '<span class="dash" title="Not sent yet">–</span>';
   const width = 150, days = 14, end = Date.now(), start = end - days * DAY;
   const x = time => (4 + (Math.max(start, time) - start) / (end - start) * (width - 8)).toFixed(1);
   const marks = events.filter(e => e.occurred_at >= start && ['open', 'click', 'replied'].includes(e.kind))
@@ -112,14 +112,14 @@ function render() {
   const unsent = queue.filter(item => item.kind === 'unsent').length;
   const parts = [];
   if (dueCount) parts.push(`${plural(dueCount, 'follow-up is', 'follow-ups are')} due`);
-  if (unsent) parts.push(`${plural(unsent, 'email has', 'emails have')} tracking but ${unsent === 1 ? 'was' : 'were'} never marked sent`);
+  if (unsent) parts.push(`${plural(unsent, 'email has', 'emails have')} tracking but ${unsent === 1 ? 'has' : 'have'} not shown up in Sent`);
   const open = messages.filter(live).length;
   $('#finding').textContent = parts.length ? `${parts.join(' and ')}.`.replace(/^./, c => c.toUpperCase())
     : messages.length ? `Nothing needs you right now. ${plural(open, 'sent email is', 'sent emails are')} waiting on a reply.`
     : 'No tracked email yet. Write one in Gmail and choose Track sponsor email.';
 
   $('#needs').innerHTML = queue.length ? queue.slice(0, 5).map(needRow).join('')
-    : `<li class="quiet">${messages.length ? 'Nothing to mark sent and no follow-ups due.' : 'Emails you track will show up here when they need a next step.'}</li>`;
+    : `<li class="quiet">${messages.length ? 'Nothing waiting to be sent and no follow-ups due.' : 'Emails you track will show up here when they need a next step.'}</li>`;
   $('#needs-all').hidden = queue.length <= 5;
 
   const shown = state.activity.filter(e => ['open', 'click', 'replied'].includes(e.kind)).slice(0, Math.max(3, Math.min(5, queue.length || 3)));
@@ -145,7 +145,7 @@ function renderTable() {
   const scope = state.messages.filter(m => (!state.mine || mineOnly(m)) &&
     `${m.recipient} ${m.company} ${m.subject} ${m.owner}`.toLowerCase().includes(query));
   // Tab counts follow the current search and "Only mine" scope.
-  const tabs = [['all', 'All'], ['active', 'Sent'], ['prepared', 'Not marked sent'], ['replied', 'Replied'], ['archived', 'Archived']];
+  const tabs = [['all', 'All'], ['active', 'Sent'], ['prepared', 'Not sent yet'], ['replied', 'Replied'], ['archived', 'Archived']];
   $('#tabs').innerHTML = tabs.map(([key, label]) => `<button class="tab" data-filter="${key}" aria-pressed="${state.filter === key}">${label}<span>${key === 'all' ? scope.length : scope.filter(m => m.status === key).length}</span></button>`).join('');
   const visible = scope.filter(m => state.filter === 'all' || m.status === state.filter);
   const byMessage = new Map();
@@ -176,7 +176,7 @@ function renderFollowups() {
   const groups = [
     ['Due', planned.filter(due), 'Nothing is due.'],
     ['Coming up', planned.filter(m => !due(m)), 'No follow-ups planned. Open a sent conversation to plan one.'],
-    ['Not marked sent', state.messages.filter(waiting), '']
+    ['Not sent yet', state.messages.filter(waiting), '']
   ];
   const dueCount = groups[0][1].length;
   $('#followups-finding').textContent = dueCount ? `${plural(dueCount, 'conversation has', 'conversations have')} reached the follow-up date across the team.` : 'No follow-up dates have passed. Planned ones are listed below.';
@@ -300,8 +300,8 @@ async function loadTokens() {
 
 /* ---------- Conversation detail ---------- */
 
-const EVENT = {open: 'Open signal', click: 'Link signal', marked_sent: 'Marked sent', replied: 'Reply recorded', archived: 'Archived', delivered: 'Delivered', bounce: 'Bounced', spam: 'Spam complaint', unsubscribe: 'Unsubscribed', processed: 'Accepted by provider', reject: 'Rejected', resubscribe: 'Resubscribe reported'};
-const CONFIDENCE = {unverified: '', proxy: 'Through a mail image proxy', automated: 'Automated, not counted', preview: 'Before marked sent, not counted', manual: 'Recorded by the sender', provider: 'Reported by SMTP2GO'};
+const EVENT = {open: 'Open signal', click: 'Link signal', marked_sent: 'Marked sent', sent: 'Sent', auto_reply: 'Automatic reply', delayed: 'Delivery delayed', replied: 'Reply recorded', archived: 'Archived', delivered: 'Delivered', bounce: 'Bounced', spam: 'Spam complaint', unsubscribe: 'Unsubscribed', processed: 'Accepted by provider', reject: 'Rejected', resubscribe: 'Resubscribe reported'};
+const CONFIDENCE = {unverified: '', proxy: 'Through a mail image proxy', automated: 'Automated, not counted', preview: 'Before it was sent, not counted', manual: 'Recorded by the sender', provider: 'Reported by SMTP2GO', gmail: 'Found in Gmail'};
 
 async function showDetail(id) {
   try {
@@ -314,7 +314,7 @@ async function showDetail(id) {
     if (m.automated) facts.push(`${plural(m.automated, 'scanner request')} ignored`);
     if (m.previews) facts.push(`${plural(m.previews, 'request')} before sending, not counted`);
     const notes = [];
-    if (m.status === 'prepared' && !m.suppressed) notes.push('Opens and clicks start counting once this is marked sent.');
+    if (m.status === 'prepared' && !m.suppressed) notes.push('Opens and clicks start counting once this is sent. The Gmail add-on finds it in Sent on its own. Mark sent is only needed if it doesn’t.');
     if (!m.tracking_enabled && m.status !== 'archived') notes.push('Tracking is off for this conversation. Its links still work.');
     if (m.suppressed) notes.push('This address is on the do-not-contact list.');
     const override = !owned && state.user.admin && m.status !== 'archived';

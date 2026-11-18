@@ -18,12 +18,16 @@ test('compose actions accept one or more To recipients, reject Cc/Bcc, and rejec
 test('add-on escapes recipient and link labels in Gmail cards',()=>{
   assert.equal(context().escape_('<script>"&\''),'&lt;script&gt;&quot;&amp;&#39;');
 });
-test('manifest avoids mailbox-wide, standalone send, draft-read and offline scopes',()=>{
+test('manifest reads Gmail but cannot send, delete or reach other services',()=>{
   const manifest=JSON.parse(readFileSync('addon/appsscript.json','utf8'));
   assert.ok(manifest.oauthScopes.includes('openid'));
-  assert.ok(!manifest.oauthScopes.some(scope=>/gmail\.(readonly|modify|send|compose)$|mail\.google\.com/.test(scope)));
+  // Reading sent mail and threads, and rewriting drafts, need these two.
+  for (const scope of ['gmail.readonly','gmail.compose']) assert.ok(manifest.oauthScopes.includes(`https://www.googleapis.com/auth/${scope}`));
+  assert.ok(!manifest.oauthScopes.some(scope=>/gmail\.(modify|send|insert|settings)|mail\.google\.com|drive|spreadsheets/.test(scope)));
   assert.equal(manifest.addOns.gmail.composeTrigger.draftAccess,'METADATA');
-  assert.doesNotMatch(code,/GmailApp\.(sendEmail|getInboxThreads|getDrafts)|users\.messages\.send/);
+  assert.deepEqual(manifest.urlFetchWhitelist,['https://outreach.frc11096.org/']);
+  // gmail.compose could send a draft. The code never does, and never deletes.
+  assert.doesNotMatch(code,/GmailApp\.|\.send\(|Drafts\.send|Messages\.(send|insert|trash|delete|modify)|Threads\.(trash|delete|modify)|Drafts\.(delete|create)/);
 });
 function insertContext(existing=true){
   const c=context(); const calls=[];
@@ -117,4 +121,122 @@ test('continuing an email reuses its record and rejects sent, foreign-recipient 
   const fresh=insertContext(false);
   fresh.c.insertPixel(insertEvent({target:'new'}));
   assert.equal(registration(fresh.calls).id,'draft-id');
+});
+
+/* ---------- Gmail sync and draft tracking ---------- */
+const signed=buffer=>Array.from(buffer,b=>b>127?b-256:b);
+const unsigned=bytes=>Buffer.from(bytes.map(b=>b&255));
+function gmailContext(){
+  const c=context();
+  c.Utilities={
+    Charset:{UTF_8:'UTF-8'},
+    base64Decode:text=>signed(Buffer.from(text,'base64')),
+    base64DecodeWebSafe:text=>signed(Buffer.from(text,'base64url')),
+    base64Encode:(text,charset)=>Buffer.from(text,'utf8').toString('base64'),
+    base64EncodeWebSafe:bytes=>unsigned(bytes).toString('base64url'),
+    newBlob:bytes=>({getDataAsString:charset=>unsigned(bytes).toString(/utf-?8/i.test(charset||'UTF-8')?'utf8':'latin1')}),
+    getUuid:()=>'00000000-0000-4000-8000-000000000001'
+  };
+  return c;
+}
+const qp=text=>Buffer.from(text,'utf8').toString('latin1').replace(/[=\x80-\xff]/g,ch=>'='+ch.charCodeAt(0).toString(16).toUpperCase().padStart(2,'0')).replace(/(.{70})/g,'$1=\r\n');
+const html='<div dir="ltr">Hi é 🙂, see <a href="https://example.com/packet?a=1&amp;b=2" target="_blank">our <b>packet</b></a>, '+
+  '<a href="http://example.com/tiers">http://example.com/tiers</a>, <a href="https://unapproved.example/x">elsewhere</a> and <a href="mailto:a@example.com">mail</a>.</div>';
+const attachment=Buffer.from([0,255,1,254,128,127,10,13]).toString('base64');
+const makeRaw=html=>['To: Sponsor <sponsor@example.com>','Subject: =?UTF-8?B?'+Buffer.from('Sponsorship — 2027','utf8').toString('base64')+'?=','MIME-Version: 1.0','Content-Type: multipart/mixed; boundary="mix"','',
+  '--mix','Content-Type: multipart/alternative; boundary="alt"','',
+  '--alt','Content-Type: text/plain; charset="UTF-8"','Content-Transfer-Encoding: quoted-printable','',qp('Hi é, see our packet <https://example.com/packet>'),
+  '--alt','Content-Type: text/html; charset="UTF-8"','Content-Transfer-Encoding: quoted-printable','',qp(html),
+  '--alt--','',
+  '--mix','Content-Type: application/octet-stream; name="a.bin"','Content-Disposition: attachment; filename="a.bin"','Content-Transfer-Encoding: base64','',attachment,
+  '--mix--',''].join('\r\n');
+const rawDraft=makeRaw(html);
+function draftWorld(c,{raw=rawDraft}={}){
+  const calls=[];let updated=null;
+  c.api_=(method,path,data)=>{
+    calls.push({method,path,data});
+    if(path==='/api/me') return {trackingOrigin:'https://sponsor.frc11096.org'};
+    if(path==='/api/messages') return {message:{id:'m1'},pixelHtml:'<img src="https://sponsor.frc11096.org/i/p.gif">'};
+    if(path.endsWith('/links')){
+      if(data.destination.includes('unapproved')){const e=new Error('Not approved');e.status=400;throw e;}
+      return {trackedUrl:'https://sponsor.frc11096.org/l/'+encodeURIComponent(data.label)};
+    }
+    throw new Error('unexpected '+path);
+  };
+  c.Gmail={Users:{Drafts:{
+    get:(user,id,options)=>({id,message:{threadId:'t9',raw:Buffer.from(raw,'latin1').toString('base64url')}}),
+    update:(resource,user,id)=>{updated=resource;return resource;}
+  }}};
+  return {calls,result:()=>updated};
+}
+test('tracking a whole draft rewrites web links, adds the pixel and keeps everything else',()=>{
+  const c=gmailContext(); const world=draftWorld(c);
+  const counts=c.trackDraft_('d1');
+  assert.deepEqual({...counts},{tracked:2,skipped:1});
+  const out=Buffer.from(world.result().message.raw,'base64url').toString('latin1');
+  assert.equal(world.result().message.threadId,'t9');
+  const htmlPart=/Content-Type: text\/html; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n([\s\S]*?)\r\n--alt--/.exec(out);
+  assert.ok(htmlPart,'HTML part re-encoded as base64');
+  assert.ok(htmlPart[1].split('\r\n').every(line=>line.length<=76));
+  const rewritten=Buffer.from(htmlPart[1].replace(/\s/g,''),'base64').toString('utf8');
+  assert.match(rewritten,/Hi é 🙂/);
+  assert.match(rewritten,/<a href="https:\/\/sponsor\.frc11096\.org\/l\/our%20packet" target="_blank">our <b>packet<\/b><\/a>/);
+  assert.match(rewritten,/l\/Link%20to%20example\.com">http:\/\/example\.com\/tiers<\/a>/,'a URL label becomes the site name');
+  assert.match(rewritten,/href="https:\/\/unapproved\.example\/x">elsewhere/);
+  assert.match(rewritten,/href="mailto:a@example\.com"/);
+  assert.ok(rewritten.endsWith('<img src="https://sponsor.frc11096.org/i/p.gif">'));
+  // Plain-text part, attachment and headers are untouched byte for byte.
+  assert.ok(out.includes(qp('Hi é, see our packet <https://example.com/packet>')));
+  assert.ok(out.includes(attachment));
+  assert.ok(out.startsWith('To: Sponsor <sponsor@example.com>\r\n'));
+  const links=world.calls.filter(call=>call.path.endsWith('/links')).map(call=>call.data);
+  assert.deepEqual(links.map(l=>l.destination),['https://example.com/packet?a=1&b=2','https://example.com/tiers','https://unapproved.example/x']);
+  assert.equal(world.calls.find(call=>call.path==='/api/messages').data.subject,'Sponsorship — 2027');
+});
+test('a draft that is already tracked, plain text, or has Cc is refused',()=>{
+  let c=gmailContext(); draftWorld(c,{raw:makeRaw(html.replace('example.com/packet?a=1','sponsor.frc11096.org/l/abc?a=1'))});
+  assert.throws(()=>c.trackDraft_('d1'),/already has tracking/);
+  c=gmailContext(); draftWorld(c,{raw:'To: a@example.com\r\nContent-Type: text/plain\r\n\r\nHello'});
+  assert.throws(()=>c.trackDraft_('d1'),/plain text/);
+  c=gmailContext(); draftWorld(c,{raw:'To: a@example.com\r\nCc: b@example.com\r\nContent-Type: text/html\r\n\r\n<p>Hi</p>'});
+  assert.throws(()=>c.trackDraft_('d1'),/Cc and Bcc/);
+});
+test('replies, automatic replies, bounces and teammates are told apart by headers',()=>{
+  const c=context();
+  const kind=headers=>{const r=c.classifyReply_(headers,'frc11096.org');return r&&{...r};};
+  assert.deepEqual(kind({from:'Pat <pat@example.com>',subject:'Re: Sponsorship'}),{kind:'replied'});
+  assert.deepEqual(kind({from:'pat@example.com',subject:'Automatic reply: Sponsorship'}),{kind:'auto_reply'});
+  assert.deepEqual(kind({from:'pat@example.com',subject:'Re: Sponsorship','auto-submitted':'auto-replied'}),{kind:'auto_reply'});
+  assert.deepEqual(kind({from:'pat@example.com',subject:'Re: Sponsorship','auto-submitted':'no'}),{kind:'replied'});
+  assert.deepEqual(kind({from:'pat@example.com',subject:'Out of Office'}),{kind:'auto_reply'});
+  assert.deepEqual(kind({from:'pat@example.com',subject:'Re: x',precedence:'auto_reply'}),{kind:'auto_reply'});
+  assert.deepEqual(kind({from:'Mail Delivery Subsystem <mailer-daemon@googlemail.com>',subject:'Delivery Status Notification (Failure)','x-failed-recipients':'Gone@Example.com'}),{kind:'bounce',address:'gone@example.com'});
+  assert.deepEqual(kind({from:'postmaster@example.com',subject:'Undeliverable: Sponsorship','content-type':'multipart/report; report-type=delivery-status'}),{kind:'bounce'});
+  assert.deepEqual(kind({from:'mailer-daemon@googlemail.com',subject:'Delivery Status Notification (Delay)'}),{kind:'delayed'});
+  assert.equal(kind({from:'Alex <alex@frc11096.org>',subject:'Re: Sponsorship'}),null);
+});
+test('Gmail sync finds the sent email by its tracking path and reports thread events',()=>{
+  const c=gmailContext(); const reports=[];
+  const html=Buffer.from('<p>Hi</p><img src="https://sponsor.frc11096.org/i/tok.gif">','utf8').toString('base64url');
+  c.api_=(method,path,data)=>{
+    if(path==='/api/gmail/sync') return {domain:'frc11096.org',records:[
+      {id:'r1',recipient:'pat@example.com',status:'prepared',created_at:1000000,sent_at:null,thread_id:null,markers:['/i/tok.gif']},
+      {id:'r2',recipient:'sam@example.com',status:'prepared',created_at:1000000,sent_at:null,thread_id:null,markers:['/i/other.gif']}]};
+    reports.push({path,data}); return {ok:true,status:data.events&&data.events.some(e=>e.kind==='replied')?'replied':'active'};
+  };
+  const queries=[];
+  c.Gmail={Users:{
+    Messages:{list:(user,o)=>{queries.push(o.q);return {messages:[{id:'s1'}]};},
+      get:()=>({id:'s1',threadId:'abc123',internalDate:'2000000',payload:{mimeType:'multipart/alternative',parts:[{mimeType:'text/html',headers:[{name:'Content-Type',value:'text/html; charset=UTF-8'}],body:{data:html}}]}})},
+    Threads:{get:(user,id)=>({messages:[
+      {id:'s1',internalDate:'2000000',labelIds:['SENT'],payload:{headers:[{name:'From',value:'me@frc11096.org'}]}},
+      {id:'x1',internalDate:'2500000',labelIds:['INBOX'],payload:{headers:[{name:'From',value:'pat@example.com'},{name:'Subject',value:'Automatic reply: hi'}]}},
+      {id:'x2',internalDate:'3000000',labelIds:['INBOX'],payload:{headers:[{name:'From',value:'Pat <pat@example.com>'},{name:'Subject',value:'Re: hi'}]}}]})}
+  }};
+  const found=c.syncGmail_(Date.now()+10000);
+  assert.deepEqual({...found},{sent:1,replied:1,other:1});
+  assert.equal(queries[0],'in:sent to:pat@example.com after:-2600');
+  assert.equal(reports.length,1,'the email without a matching marker is not reported');
+  assert.equal(reports[0].path,'/api/messages/r1/gmail');
+  assert.deepEqual(JSON.parse(JSON.stringify(reports[0].data)),{sent:{at:2000000,thread_id:'abc123'},events:[{kind:'auto_reply',at:2500000,ref:'x1'},{kind:'replied',at:3000000,ref:'x2'}]});
 });

@@ -20,7 +20,7 @@ before(async () => {
       GOOGLE_ADDON_AUDIENCE:'test-addon-client',ACCESS_TEAM_DOMAIN:'test-team.cloudflareaccess.com',ACCESS_AUD:'test-access-app',
       ALLOWED_SENDERS:'brycel@frc11096.org',TRACKED_LINK_HOSTS:'example.com,sponsor.frc11096.org'}}));
   db = await mf.getD1Database('DB');
-  for (const file of ['0001_initial','0002_team_members','0003_api_tokens','0004_roles_settings']) {
+  for (const file of ['0001_initial','0002_team_members','0003_api_tokens','0004_roles_settings','0005_gmail_sync']) {
     const sql = await readFile(`migrations/${file}.sql`,'utf8');
     for (const statement of sql.split(';').filter(s => s.trim())) await db.prepare(statement).run();
   }
@@ -36,6 +36,13 @@ async function create(overrides={}) {
   const response=await request('/api/messages','POST',body);
   assert.equal(response.status,201,await response.clone().text());
   return response.json();
+}
+// Marks an email sent ten minutes ago, so signals right after it are past the
+// 3-minute sending window (which has its own test).
+async function markSent(id) {
+  const response = await request(`/api/messages/${id}`,'PATCH',{status:'active'});
+  await db.prepare('UPDATE messages SET sent_at=sent_at-600000 WHERE id=?').bind(id).run();
+  return response;
 }
 const detail = async id => (await request(`/api/messages/${id}`)).json();
 const pixelPath = result => new URL(result.pixelHtml.match(/src="([^"]+)/)[1]).pathname;
@@ -120,7 +127,7 @@ test('pixel is transparent GIF, uncached; prepared loads and HEAD do not count a
 });
 test('activation separates proxies and known scanners; repeated minute signals deduplicate',async()=>{
   const message=await create(); const id=message.message.id; const path=pixelPath(message);
-  assert.equal((await request(`/api/messages/${id}`,'PATCH',{status:'active'})).status,200);
+  assert.equal((await markSent(id)).status,200);
   await request(path,'GET',undefined,{'user-agent':'GoogleImageProxy'},{asn:15169});
   await request(path,'GET',undefined,{'user-agent':'GoogleImageProxy'},{asn:15169});
   await request(path,'GET',undefined,{'user-agent':'Proofpoint scanner'});
@@ -143,7 +150,7 @@ test('open classification uses network and headers, keeps only a reason',async()
     [{'user-agent':browser},{asn:7922,verifiedBotCategory:'Security'},'Verified bot'],
   ];
   for (const [headers,cf,reason] of cases) {
-    const m=await create({recipient:'classify@example.com'}); await request(`/api/messages/${m.message.id}`,'PATCH',{status:'active'});
+    const m=await create({recipient:'classify@example.com'}); await markSent(m.message.id);
     await mf.dispatchFetch(origin+pixelPath(m),{headers,cf}); await flush();
     const r=await detail(m.message.id); const open=r.events.find(e=>e.kind==='open');
     assert.equal(r.message.opens,0,reason); assert.equal(open.confidence,'automated',reason); assert.ok(open.detail.includes(reason),`${reason}: ${open.detail}`);
@@ -153,7 +160,7 @@ test('open classification uses network and headers, keeps only a reason',async()
   }
   // Genuine Gmail proxy and a residential mail client still count.
   for (const [headers,cf,expected] of [[{'user-agent':'Mozilla/5.0 (via ggpht.com GoogleImageProxy)'},{asn:15169},'proxy'],[{'user-agent':browser,accept:'image/webp,*/*'},{asn:7922},'unverified']]) {
-    const m=await create({recipient:'classify@example.com'}); await request(`/api/messages/${m.message.id}`,'PATCH',{status:'active'});
+    const m=await create({recipient:'classify@example.com'}); await markSent(m.message.id);
     await mf.dispatchFetch(origin+pixelPath(m),{headers,cf}); await flush();
     const r=await detail(m.message.id);
     assert.equal(r.message.opens,1); assert.equal(r.events.find(e=>e.kind==='open').confidence,expected);
@@ -163,7 +170,7 @@ test('pixel and links requested together are reclassified as a scanner',async()=
   const message=await create({recipient:'burst@example.com'}); const id=message.message.id;
   const a=await (await request(`/api/messages/${id}/links`,'POST',{label:'Packet',destination:'https://example.com/packet'})).json();
   const b=await (await request(`/api/messages/${id}/links`,'POST',{label:'Tiers',destination:'https://example.com/tiers'})).json();
-  await request(`/api/messages/${id}`,'PATCH',{status:'active'});
+  await markSent(id);
   const headers={'user-agent':browser,accept:'image/*'};
   const cf={asn:7922};
   await mf.dispatchFetch(origin+pixelPath(message),{headers,cf});
@@ -175,7 +182,7 @@ test('pixel and links requested together are reclassified as a scanner',async()=
   assert.ok(result.events.filter(e=>['open','click'].includes(e.kind)).every(e=>/scanner pattern/.test(e.detail)));
   // One person opening and clicking a single link moments later is not a burst on its own target.
   const solo=await create({recipient:'burst@example.com'});
-  await request(`/api/messages/${solo.message.id}`,'PATCH',{status:'active'});
+  await markSent(solo.message.id);
   await mf.dispatchFetch(origin+pixelPath(solo),{headers,cf}); await mf.dispatchFetch(origin+pixelPath(solo),{headers,cf}); await flush();
   assert.equal((await detail(solo.message.id)).message.opens,1);
 });
@@ -186,6 +193,60 @@ test('SMTP2GO open events are classified from the forwarded user agent',async()=
   const row=await db.prepare('SELECT id FROM messages WHERE provider_id=?').bind(body.email_id).first();
   const event=(await detail(row.id)).events[0];
   assert.equal(event.confidence,'automated'); assert.match(event.detail,/Reported by SMTP2GO: open\. Apple Mail Privacy Protection/);
+});
+test('signals in the first 3 minutes after sending are flagged and not counted',async()=>{
+  const message=await create({recipient:'window@example.com'}); const id=message.message.id;
+  await request(`/api/messages/${id}`,'PATCH',{status:'active'});
+  await request(pixelPath(message)); await flush();
+  const result=await detail(id);
+  assert.equal(result.message.opens,0); assert.equal(result.message.automated,1);
+  assert.match(result.events.find(e=>e.kind==='open').detail,/Within 3 minutes of sending/);
+});
+test('Gmail reports: sending found later restores held requests, replies and bounces are recorded',async()=>{
+  const gmail=(id,body)=>request(`/api/messages/${id}/gmail`,'POST',body);
+  // Opened before the add-on noticed it was sent, 10 minutes after it really went out.
+  const late=await create({recipient:'late@example.com'}); const id=late.message.id;
+  const link=await (await request(`/api/messages/${id}/links`,'POST',{label:'Packet',destination:'https://example.com/packet'})).json();
+  await request(pixelPath(late)); await flush();
+  assert.equal((await detail(id)).events[0].confidence,'preview');
+  const work=await (await request('/api/gmail/sync')).json();
+  const record=work.records.find(r=>r.id===id);
+  assert.deepEqual(record.markers.sort(),[pixelPath(late),new URL(late.unsubscribeUrl).pathname,new URL(link.trackedUrl).pathname].sort());
+  assert.equal(work.domain,'frc11096.org');
+  const sentAt=Date.now()-600000;
+  assert.equal((await gmail(id,{sent:{at:sentAt,thread_id:'18c0ffee12345678'}})).status,200);
+  let result=await detail(id);
+  assert.equal(result.message.status,'active'); assert.equal(result.message.sent_at,sentAt); assert.equal(result.message.gmail_thread_id,'18c0ffee12345678');
+  assert.equal(result.message.opens,1);
+  assert.equal(result.events.find(e=>e.kind==='sent').confidence,'gmail');
+  // Sent a minute ago: the same early request falls in the sending window.
+  const quick=await create({recipient:'quick@example.com'});
+  await request(pixelPath(quick)); await flush();
+  await gmail(quick.message.id,{sent:{at:Date.now()-60000,thread_id:'18c0ffee87654321'}});
+  result=await detail(quick.message.id);
+  assert.equal(result.message.opens,0); assert.match(result.events.find(e=>e.kind==='open').detail,/Within 3 minutes/);
+  // An automatic reply does not close the conversation, a real one does, repeats are ignored.
+  await gmail(id,{events:[{kind:'auto_reply',at:Date.now()-300000,ref:'18c0ffee00000001'}]});
+  assert.equal((await detail(id)).message.status,'active');
+  const reply={events:[{kind:'replied',at:Date.now()-60000,ref:'18c0ffee00000002'}]};
+  assert.equal((await (await gmail(id,reply)).json()).status,'replied');
+  await gmail(id,reply);
+  result=await detail(id);
+  assert.equal(result.events.filter(e=>e.kind==='replied').length,1);
+  assert.equal(result.events.filter(e=>e.kind==='auto_reply').length,1);
+  assert.ok(!(await (await request('/api/gmail/sync')).json()).records.some(r=>r.id===id),'replied emails are no longer checked');
+  // A bounce for a named address puts that address on the do-not-contact list.
+  const bounced=await create({recipient:'bounce@example.com'});
+  await gmail(bounced.message.id,{sent:{at:Date.now()-60000,thread_id:'18c0ffee11111111'},events:[{kind:'bounce',at:Date.now(),ref:'18c0ffee00000003',address:'Bounce@Example.com'}]});
+  assert.ok(await db.prepare('SELECT 1 FROM suppressions WHERE recipient=?').bind('bounce@example.com').first());
+  assert.equal((await detail(bounced.message.id)).message.delivery_status,'bounce');
+  // Validation and ownership.
+  assert.equal((await gmail(id,{events:[{kind:'opened',at:Date.now(),ref:'x'}]})).status,400);
+  assert.equal((await gmail(id,{sent:{at:Date.now()+86400000,thread_id:'18c0ffee12345678'}})).status,400);
+  assert.equal((await gmail(id,{sent:{at:Date.now(),thread_id:'not a thread'}})).status,400);
+  await db.prepare('UPDATE messages SET owner=? WHERE id=?').bind('other@frc11096.org',quick.message.id).run();
+  assert.equal((await gmail(quick.message.id,{events:[{kind:'replied',at:Date.now(),ref:'18c0ffee00000004'}]})).status,403);
+  assert.ok(!(await (await request('/api/gmail/sync')).json()).records.some(r=>r.id===quick.message.id),'only my own records');
 });
 test('tracked links preserve visible text, escape HTML, and use stored destinations',async()=>{
   const message=await create(); const id=message.message.id;
@@ -199,7 +260,7 @@ test('tracked links preserve visible text, escape HTML, and use stored destinati
   assert.equal(response.status,302);
   assert.equal(response.headers.get('location'),body.destination);
   assert.equal(response.headers.get('referrer-policy'),'no-referrer');
-  await request(`/api/messages/${id}`,'PATCH',{status:'active'});
+  await markSent(id);
   await request(path,'GET',undefined,{'user-agent':'Mozilla/5.0'});
   await request(path,'GET',undefined,{'user-agent':'Mozilla/5.0','sec-purpose':'prefetch'});
   await flush();
@@ -223,7 +284,7 @@ test('tracked links require an exact approved host and reject deceptive URL labe
 });
 test('opt-out GET is inert; POST persists suppression and stops tracking',async()=>{
   const message=await create({recipient:'optout@example.com'}); const id=message.message.id;
-  await request(`/api/messages/${id}`,'PATCH',{status:'active'});
+  await markSent(id);
   const path=new URL(message.unsubscribeUrl).pathname;
   const preferencePage = await request(path);
   assert.equal(preferencePage.status,200);
@@ -240,7 +301,7 @@ test('opt-out GET is inert; POST persists suppression and stops tracking',async(
 test('only a sender can modify their records',async()=>{
   const message=await create();
   await db.prepare('UPDATE messages SET owner=? WHERE id=?').bind('other@frc11096.org',message.message.id).run();
-  assert.equal((await request(`/api/messages/${message.message.id}`,'PATCH',{status:'active'})).status,403);
+  assert.equal((await markSent(message.message.id)).status,403);
   assert.equal((await request(`/api/messages/${message.message.id}/links`,'POST',{label:'Test',destination:'https://example.com'})).status,403);
 });
 test('archiving disables signals and leaves links usable',async()=>{
@@ -251,7 +312,7 @@ test('archiving disables signals and leaves links usable',async()=>{
   const response=await request(new URL(link.trackedUrl).pathname);
   assert.equal(response.status,302);
   assert.equal((await detail(id)).message.opens,0);
-  assert.equal((await request(`/api/messages/${id}`,'PATCH',{status:'active'})).status,409);
+  assert.equal((await markSent(id)).status,409);
 });
 test('one patch cannot archive and re-enable tracking',async()=>{
   const message=await create(); const id=message.message.id;
