@@ -43,6 +43,20 @@ async function api(path, options = {}) {
   if (!response.ok) throw new Error(result.error || 'The request could not be completed.');
   return result;
 }
+// The browser's own confirm() box, opened over a modal <dialog>, can freeze or
+// crash some browsers (Firefox-based ones especially). Every confirmation uses
+// this in-page dialog instead. Resolves true only for the confirm button.
+function ask(text, ok = 'Confirm') {
+  return new Promise(resolve => {
+    const dialog = $('#confirm-dialog');
+    $('#confirm-text').textContent = text;
+    $('#confirm-ok').textContent = ok;
+    dialog.returnValue = '';
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), {once: true});
+    dialog.showModal();
+    $('#confirm-cancel').focus();
+  });
+}
 function showError(error) { $('#error').textContent = error.message; $('#error').hidden = false; }
 function toast(text) { clearTimeout(toastTimer); $('#toast').textContent = text; $('#toast').hidden = false; toastTimer = setTimeout(() => $('#toast').hidden = true, 5000); }
 
@@ -363,7 +377,7 @@ document.addEventListener('click', async event => {
   else if (data.quick) { target.disabled = true; await patch(data.id, {status: data.quick}, STATUS_DONE[data.quick]); }
   else if (data.snooze) await patch(data.snooze, {follow_up_at: Date.now() + 3 * DAY}, 'Follow-up moved 3 days out.');
   else if (data.status) {
-    if (data.status === 'archived' && !confirm('Archive this conversation? Tracking stops and it cannot be reopened. Links keep working.')) return;
+    if (data.status === 'archived' && !await ask('Archive this conversation? Tracking stops and it cannot be reopened. Links keep working.', 'Archive')) return;
     await patch(state.detail.id, {status: data.status}, STATUS_DONE[data.status]);
   }
   else if (data.followup) {
@@ -376,7 +390,7 @@ document.addEventListener('click', async event => {
     await patch(state.detail.id, {follow_up_at: new Date(value).getTime()}, `Follow-up planned for ${dayName(new Date(value))}.`);
   }
   else if (target.id === 'disable-tracking') {
-    if (confirm('Stop counting opens and clicks for this conversation? Its links keep working.')) await patch(state.detail.id, {tracking_enabled: false}, 'Tracking stopped.');
+    if (await ask('Stop counting opens and clicks for this conversation? Its links keep working.', 'Stop tracking')) await patch(state.detail.id, {tracking_enabled: false}, 'Tracking stopped.');
   }
   else if (data.copy) {
     const field = $(data.copy);
@@ -384,11 +398,11 @@ document.addEventListener('click', async event => {
     catch { field.select(); toast('Press Ctrl or Cmd + C to copy.'); }
   }
   else if (data.removeMember) {
-    if (!confirm(`Remove ${data.removeMember}? They lose Gmail add-on access and their assistant tokens stop working.`)) return;
+    if (!await ask(`Remove ${data.removeMember}? They lose Gmail add-on access and their assistant tokens stop working.`, 'Remove')) return;
     try { await api(`/api/team/${encodeURIComponent(data.removeMember)}`, {method: 'DELETE'}); await loadTeam(); toast('Removed. Their access and tokens are gone.'); } catch (error) { showError(error); }
   }
   else if (data.revokeAny) {
-    if (!confirm(`Revoke “${data.name}”, owned by ${data.owner}? Anything using it stops working.`)) return;
+    if (!await ask(`Revoke “${data.name}”, owned by ${data.owner}? Anything using it stops working.`)) return;
     try { await api(`/api/admin/tokens/${data.revokeAny}`, {method: 'DELETE'}); await loadSettings(); toast('Token revoked.'); } catch (error) { showError(error); }
   }
   else if (data.search !== undefined) {
@@ -396,11 +410,11 @@ document.addEventListener('click', async event => {
     location.hash = '#/'; renderTable();
   }
   else if (data.unsuppress) {
-    if (!confirm(`Remove ${data.unsuppress} from the do-not-contact list? Tracking already turned off for this address stays off.`)) return;
+    if (!await ask(`Remove ${data.unsuppress} from the do-not-contact list? Tracking already turned off for this address stays off.`)) return;
     try { await api(`/api/suppressions/${encodeURIComponent(data.unsuppress)}`, {method: 'DELETE'}); await refresh(); await loadSuppressions(); toast('Removed from the list.'); } catch (error) { showError(error); }
   }
   else if (data.revoke) {
-    if (!confirm(`Revoke “${data.name}”? Anything using it stops working.`)) return;
+    if (!await ask(`Revoke “${data.name}”? Anything using it stops working.`)) return;
     try { await api(`/api/tokens/${data.revoke}`, {method: 'DELETE'}); await loadTokens(); toast('Token revoked.'); } catch (error) { showError(error); }
   }
   else if (data.detail) await showDetail(data.detail);
@@ -457,7 +471,7 @@ document.addEventListener('change', async event => {
   if (!select) return;
   const admin = select.value === 'admin';
   try {
-    if (admin && !confirm(`Make ${select.dataset.role} an administrator? They will be able to add and remove people and change settings.`)) return await loadTeam();
+    if (admin && !await ask(`Make ${select.dataset.role} an administrator? They will be able to add and remove people and change settings.`)) return await loadTeam();
     await api(`/api/team/${encodeURIComponent(select.dataset.role)}`, {method: 'PATCH', body: JSON.stringify({role: select.value})});
     toast(admin ? 'Now an administrator.' : 'Now a member.');
     $('#error').hidden = true;
