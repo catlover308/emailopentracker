@@ -301,7 +301,7 @@ async function loadTokens() {
 /* ---------- Conversation detail ---------- */
 
 const EVENT = {open: 'Open signal', click: 'Link signal', marked_sent: 'Marked sent', replied: 'Reply recorded', archived: 'Archived', delivered: 'Delivered', bounce: 'Bounced', spam: 'Spam complaint', unsubscribe: 'Unsubscribed', processed: 'Accepted by provider', reject: 'Rejected', resubscribe: 'Resubscribe reported'};
-const CONFIDENCE = {unverified: '', proxy: 'Through a mail image proxy', automated: 'Known scanner, not counted', preview: 'Before marked sent, not counted', manual: 'Recorded by the sender', provider: 'Reported by SMTP2GO'};
+const CONFIDENCE = {unverified: '', proxy: 'Through a mail image proxy', automated: 'Automated, not counted', preview: 'Before marked sent, not counted', manual: 'Recorded by the sender', provider: 'Reported by SMTP2GO'};
 
 async function showDetail(id) {
   try {

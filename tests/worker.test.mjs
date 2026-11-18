@@ -26,8 +26,10 @@ before(async () => {
   }
 });
 after(async () => { if (mf) await mf.dispose(); });
-async function request(path, method='GET', body, extra={}) {
-  return mf.dispatchFetch(origin+path,{method,redirect:'manual',headers:{'Content-Type':'application/json',Origin:origin,'X-Outreach-Action':'1',...extra},body:body===undefined?undefined:JSON.stringify(body)});
+// Requests look like a person's mail client on a home network unless a test says otherwise.
+const browser='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+async function request(path, method='GET', body, extra={}, cf={asn:7922}) {
+  return mf.dispatchFetch(origin+path,{method,redirect:'manual',cf,headers:{'Content-Type':'application/json',Origin:origin,'X-Outreach-Action':'1','user-agent':browser,...extra},body:body===undefined?undefined:JSON.stringify(body)});
 }
 async function create(overrides={}) {
   const body={id:crypto.randomUUID(),recipient:'contact@example.com',company:'Fictional test sponsor',subject:'Test only',...overrides};
@@ -119,8 +121,8 @@ test('pixel is transparent GIF, uncached; prepared loads and HEAD do not count a
 test('activation separates proxies and known scanners; repeated minute signals deduplicate',async()=>{
   const message=await create(); const id=message.message.id; const path=pixelPath(message);
   assert.equal((await request(`/api/messages/${id}`,'PATCH',{status:'active'})).status,200);
-  await request(path,'GET',undefined,{'user-agent':'GoogleImageProxy'});
-  await request(path,'GET',undefined,{'user-agent':'GoogleImageProxy'});
+  await request(path,'GET',undefined,{'user-agent':'GoogleImageProxy'},{asn:15169});
+  await request(path,'GET',undefined,{'user-agent':'GoogleImageProxy'},{asn:15169});
   await request(path,'GET',undefined,{'user-agent':'Proofpoint scanner'});
   await flush();
   const result=await detail(id);
@@ -128,6 +130,62 @@ test('activation separates proxies and known scanners; repeated minute signals d
   assert.equal(result.message.automated,1);
   assert.equal(result.events.filter(e=>e.kind==='marked_sent').length,1);
   assert.ok(result.events.every(e=>!('ip' in e)&&!('user_agent' in e)));
+});
+test('open classification uses network and headers, keeps only a reason',async()=>{
+  const cases=[
+    [{'user-agent':'Mozilla/5.0 (via ggpht.com GoogleImageProxy)'},{asn:16509},'Claims to be a mail image proxy'],
+    [{'user-agent':browser,accept:'image/*'},{asn:14061},'server network (DigitalOcean)'],
+    [{'user-agent':'Mozilla/5.0'},{asn:7922},'Apple Mail Privacy Protection'],
+    [{'user-agent':browser},{asn:714},'Apple Mail Privacy Protection'],
+    [{'user-agent':'Go-http-client/1.1'},{asn:7922},'Known scanner'],
+    [{'user-agent':''},{asn:7922},'No browser'],
+    [{'user-agent':browser,accept:'text/html'},{asn:7922},'Did not ask for an image'],
+    [{'user-agent':browser},{asn:7922,verifiedBotCategory:'Security'},'Verified bot'],
+  ];
+  for (const [headers,cf,reason] of cases) {
+    const m=await create({recipient:'classify@example.com'}); await request(`/api/messages/${m.message.id}`,'PATCH',{status:'active'});
+    await mf.dispatchFetch(origin+pixelPath(m),{headers,cf}); await flush();
+    const r=await detail(m.message.id); const open=r.events.find(e=>e.kind==='open');
+    assert.equal(r.message.opens,0,reason); assert.equal(open.confidence,'automated',reason); assert.ok(open.detail.includes(reason),`${reason}: ${open.detail}`);
+    // Only the class and a fixed reason are stored: no network number, no user agent.
+    assert.ok(!JSON.stringify(r).includes(String(cf.asn)) || reason.includes('server network'));
+    if (headers['user-agent']) assert.ok(!JSON.stringify(r).includes(headers['user-agent']));
+  }
+  // Genuine Gmail proxy and a residential mail client still count.
+  for (const [headers,cf,expected] of [[{'user-agent':'Mozilla/5.0 (via ggpht.com GoogleImageProxy)'},{asn:15169},'proxy'],[{'user-agent':browser,accept:'image/webp,*/*'},{asn:7922},'unverified']]) {
+    const m=await create({recipient:'classify@example.com'}); await request(`/api/messages/${m.message.id}`,'PATCH',{status:'active'});
+    await mf.dispatchFetch(origin+pixelPath(m),{headers,cf}); await flush();
+    const r=await detail(m.message.id);
+    assert.equal(r.message.opens,1); assert.equal(r.events.find(e=>e.kind==='open').confidence,expected);
+  }
+});
+test('pixel and links requested together are reclassified as a scanner',async()=>{
+  const message=await create({recipient:'burst@example.com'}); const id=message.message.id;
+  const a=await (await request(`/api/messages/${id}/links`,'POST',{label:'Packet',destination:'https://example.com/packet'})).json();
+  const b=await (await request(`/api/messages/${id}/links`,'POST',{label:'Tiers',destination:'https://example.com/tiers'})).json();
+  await request(`/api/messages/${id}`,'PATCH',{status:'active'});
+  const headers={'user-agent':browser,accept:'image/*'};
+  const cf={asn:7922};
+  await mf.dispatchFetch(origin+pixelPath(message),{headers,cf});
+  await mf.dispatchFetch(a.trackedUrl.replace(/^https:\/\/[^/]+/,origin),{headers,cf,redirect:'manual'});
+  await mf.dispatchFetch(b.trackedUrl.replace(/^https:\/\/[^/]+/,origin),{headers,cf,redirect:'manual'});
+  await flush();
+  const result=await detail(id);
+  assert.equal(result.message.opens,0); assert.equal(result.message.clicks,0); assert.equal(result.message.automated,3);
+  assert.ok(result.events.filter(e=>['open','click'].includes(e.kind)).every(e=>/scanner pattern/.test(e.detail)));
+  // One person opening and clicking a single link moments later is not a burst on its own target.
+  const solo=await create({recipient:'burst@example.com'});
+  await request(`/api/messages/${solo.message.id}`,'PATCH',{status:'active'});
+  await mf.dispatchFetch(origin+pixelPath(solo),{headers,cf}); await mf.dispatchFetch(origin+pixelPath(solo),{headers,cf}); await flush();
+  assert.equal((await detail(solo.message.id)).message.opens,1);
+});
+test('SMTP2GO open events are classified from the forwarded user agent',async()=>{
+  const headers={Authorization:`Bearer ${webhookSecret}`};
+  const body={event:'open',time:new Date().toISOString(),email_id:'classify-provider',from_address:'brycel@frc11096.org',rcpt:'provider-open@example.com',subject:'Open',id:'open-1','user-agent':'Mozilla/5.0'};
+  assert.equal((await request('/webhooks/smtp2go','POST',body,headers)).status,200);
+  const row=await db.prepare('SELECT id FROM messages WHERE provider_id=?').bind(body.email_id).first();
+  const event=(await detail(row.id)).events[0];
+  assert.equal(event.confidence,'automated'); assert.match(event.detail,/Reported by SMTP2GO: open\. Apple Mail Privacy Protection/);
 });
 test('tracked links preserve visible text, escape HTML, and use stored destinations',async()=>{
   const message=await create(); const id=message.message.id;

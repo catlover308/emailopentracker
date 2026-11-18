@@ -1,11 +1,13 @@
 import { authenticate, authenticateToken, localDevelopment, webhookAuthorized, TOKEN_PREFIX, type RuntimeEnv, type User } from './auth';
 import { handleMcp } from './mcp';
 import { adminRoutes, audit, cleanup, linkHosts, retentionDays } from './admin';
-import { HttpError, textField, email, destination, escapeHtml, digest, confidence, readJson, readJsonValue, json, decodePath, trackingOrigin, isTrackingUrl, MESSAGE_SELECT, type Message } from './core';
+import { HttpError, textField, email, destination, escapeHtml, digest, classify, readJson, readJsonValue, json, decodePath, trackingOrigin, isTrackingUrl, MESSAGE_SELECT, type Message } from './core';
 
 const GIF = Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'), c => c.charCodeAt(0));
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const now = () => Date.now();
+const BURST_MS = 3000;
+const BURST_REASON = 'The image and other tracked links were requested within seconds, a scanner pattern.';
 
 export default {
   async fetch(request: Request, env: RuntimeEnv, ctx: ExecutionContext): Promise<Response> {
@@ -319,11 +321,25 @@ async function recordSignal(request: Request, env: RuntimeEnv, kind: 'open' | 'c
   if (!row || !row.tracking_enabled || row.status === 'archived') return;
   const suppressed = await env.DB.prepare('SELECT 1 FROM suppressions WHERE recipient=?').bind(row.recipient).first();
   if (suppressed) return;
-  const certainty = row.status === 'prepared' ? 'preview' : confidence(request);
   const timestamp = now();
-  // Rate-limit repeats in a one-minute bucket. No IPs or raw user agents retained.
+  const target = kind === 'click' ? token : null;
+  let certainty: string, reason: string;
+  if (row.status === 'prepared') { certainty = 'preview'; reason = ''; }
+  else ({confidence: certainty, reason} = classify(request, kind));
+  if (certainty !== 'automated' && certainty !== 'preview') {
+    // Link scanners request the pixel and every link of an email within a
+    // moment of each other. A person reading and clicking does not. When that
+    // pattern shows up, this request and the ones beside it are reclassified.
+    const burst = await env.DB.prepare(`SELECT id FROM events WHERE message_id=? AND kind IN ('open','click')
+      AND (confidence IN ('unverified','proxy') OR detail=?) AND occurred_at>=? AND NOT (kind=? AND link_id IS ?)`).bind(row.id, BURST_REASON, timestamp - BURST_MS, kind, target).all<{id: string}>();
+    if (burst.results.length) {
+      certainty = 'automated'; reason = BURST_REASON;
+      await env.DB.batch(burst.results.map(e => env.DB.prepare("UPDATE events SET confidence='automated', detail=? WHERE id=?").bind(BURST_REASON, e.id)));
+    }
+  }
+  // Rate-limit repeats in a one-minute bucket. No IPs, networks or raw user agents retained.
   const dedup = `${kind}:${token}:${certainty}:${Math.floor(timestamp / 60000)}`;
-  await eventStatement(env, row.id, kind, certainty, timestamp, dedup, '', kind === 'click' ? token : null).run();
+  await eventStatement(env, row.id, kind, certainty, timestamp, dedup, reason, target).run();
 }
 
 async function suppress(recipient: string, reason: string, env: RuntimeEnv): Promise<void> {
@@ -366,11 +382,16 @@ async function receiveWebhook(body: Record<string, unknown>, env: RuntimeEnv): P
   const id = `${idHash.slice(0,8)}-${idHash.slice(8,12)}-${idHash.slice(12,16)}-${idHash.slice(16,20)}-${idHash.slice(20,32)}`;
   const dedup = await digest(JSON.stringify([providerId, recipient, kind, parsed, body.url || '', body.id || '']));
   const detail = kind === 'bounce' && body.bounce === 'hard' ? 'Hard bounce reported by SMTP2GO.' : `Reported by SMTP2GO: ${kind}.`;
+  // SMTP2GO forwards the reader's user agent. It is classified like our own
+  // requests (without network data) and not stored.
+  const signal = kind === 'open' || kind === 'click'
+    ? classify(new Request('https://signal.invalid', {headers: {'user-agent': typeof body['user-agent'] === 'string' ? body['user-agent'] : ''}}), kind)
+    : null;
   await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO messages (id,owner,recipient,subject,source,status,created_at,sent_at,pixel_token,unsubscribe_token,provider_id)
       VALUES (?,?,?,?,'smtp2go','active',?,?,?,?,?)`)
       .bind(id, owner, recipient, subject, now(), parsed, crypto.randomUUID(), crypto.randomUUID(), providerId),
-    eventStatement(env, id, kind, kind === 'open' || kind === 'click' ? confidence(new Request('https://signal.invalid', {headers: {'user-agent': typeof body['user-agent'] === 'string' ? body['user-agent'] : ''}})) : 'provider', parsed, `smtp:${dedup}`, detail)
+    eventStatement(env, id, kind, signal?.confidence ?? 'provider', parsed, `smtp:${dedup}`, signal?.reason ? `${detail} ${signal.reason}` : detail)
   ]);
   // Resubscribe does not automatically reverse a team's suppression decision.
   if (['spam', 'unsubscribe'].includes(kind) || (kind === 'bounce' && body.bounce === 'hard')) await suppress(recipient, `SMTP2GO ${kind}`, env);

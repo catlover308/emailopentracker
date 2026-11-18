@@ -19,8 +19,9 @@ before(async () => {
   }
 });
 after(async () => { if (mf) await mf.dispose(); });
-const request = (path, method='GET', body, extra={}) => mf.dispatchFetch(origin+path,{method,redirect:'manual',
-  headers:{'Content-Type':'application/json',Origin:origin,'X-Outreach-Action':'1',...extra},body:body===undefined?undefined:JSON.stringify(body)});
+const browser = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+const request = (path, method='GET', body, extra={}) => mf.dispatchFetch(origin+path,{method,redirect:'manual',cf:{asn:7922},
+  headers:{'Content-Type':'application/json',Origin:origin,'X-Outreach-Action':'1','user-agent':browser,...extra},body:body===undefined?undefined:JSON.stringify(body)});
 const flush = () => db.prepare('SELECT COUNT(*) AS count FROM events').first();
 let rpcId = 0;
 async function rpc(token, method, params) {
@@ -44,10 +45,11 @@ test('new tracking URLs use the sponsor hostname and both hostnames serve them',
   await request(`/api/messages/${id}`,'PATCH',{status:'active'});
   const path = new URL(link.trackedUrl).pathname;
   for (const host of [sponsor, team]) {
-    const redirect = await mf.dispatchFetch(host+path,{redirect:'manual'});
+    const redirect = await mf.dispatchFetch(host+path,{redirect:'manual',cf:{asn:7922},headers:{'user-agent':browser}});
     assert.equal(redirect.status,302);
     assert.equal(redirect.headers.get('location'),`${sponsor}/`);
-    const pixel = await mf.dispatchFetch(host+new URL(created.pixelHtml.match(/src="([^"]+)/)[1]).pathname);
+    // HEAD checks serving without recording: a pixel and link fetched together is a scanner burst.
+    const pixel = await mf.dispatchFetch(host+new URL(created.pixelHtml.match(/src="([^"]+)/)[1]).pathname,{method:'HEAD'});
     assert.equal(pixel.headers.get('content-type'),'image/gif');
     assert.equal((await mf.dispatchFetch(host+new URL(created.unsubscribeUrl).pathname)).status,200);
   }
@@ -113,7 +115,7 @@ test('MCP initializes, lists tools, and runs the prepare → link → sent → f
   const sent = await tool(token,'update_conversation',{id,status:'sent',follow_up_at:'2027-01-05T17:00:00Z'});
   assert.equal(sent.conversation.status,'sent');
   assert.equal(sent.conversation.follow_up_at,'2027-01-05T17:00:00.000Z');
-  await mf.dispatchFetch(link.tracked_url,{redirect:'manual'}); await flush();
+  await mf.dispatchFetch(link.tracked_url,{redirect:'manual',cf:{asn:7922},headers:{'user-agent':browser}}); await flush();
   const detail = await tool(token,'get_conversation',{id});
   assert.equal(detail.links[0].link_signals,1); assert.equal(detail.editable_by_me,true);
   assert.ok(detail.timeline.some(event => event.kind==='click' && event.link==='Sponsorship tiers'));
