@@ -194,6 +194,11 @@ test('SMTP2GO open events are classified from the forwarded user agent',async()=
   const event=(await detail(row.id)).events[0];
   assert.equal(event.confidence,'automated'); assert.match(event.detail,/Reported by SMTP2GO: open\. Apple Mail Privacy Protection/);
 });
+test('the signed-in identity reports which build is running',async()=>{
+  const me=await (await request('/api/me')).json();
+  // Tests run without npm run deploy's commit or Cloudflare's version binding.
+  assert.deepEqual(me.build,{commit:null,version:null,deployedAt:null});
+});
 test('signals in the first 3 minutes after sending are flagged and not counted',async()=>{
   const message=await create({recipient:'window@example.com'}); const id=message.message.id;
   await request(`/api/messages/${id}`,'PATCH',{status:'active'});

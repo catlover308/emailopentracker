@@ -108,7 +108,8 @@ async function route(request: Request, env: RuntimeEnv, ctx: ExecutionContext): 
         throw new HttpError(403, 'Open this action from the team dashboard.');
       }
     }
-    if (path === '/api/me' && request.method === 'GET') return json({email: user.email, local: user.kind === 'local', origin: env.PUBLIC_ORIGIN, trackingOrigin: trackingOrigin(env), admin: user.admin, owner: user.owner, retentionDays: await retentionDays(env)});
+    if (path === '/api/me' && request.method === 'GET') return json({email: user.email, local: user.kind === 'local', origin: env.PUBLIC_ORIGIN, trackingOrigin: trackingOrigin(env), admin: user.admin, owner: user.owner, retentionDays: await retentionDays(env),
+      build: {commit: env.GIT_COMMIT || null, version: env.CF_VERSION_METADATA?.id || null, deployedAt: env.CF_VERSION_METADATA?.timestamp || null}});
     if (path === '/api/messages' && request.method === 'GET') {
       const mine = url.searchParams.get('mine') === '1';
       return json({messages: await listMessages(env, mine ? user.email : undefined), limit: 500});

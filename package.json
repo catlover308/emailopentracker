@@ -11,6 +11,7 @@
     "check": "tsc --noEmit",
     "build:worker": "esbuild src/index.ts --bundle --format=esm --platform=browser --outfile=dist/worker.js",
     "test": "npm run build:worker && node --test tests/*.test.mjs",
+    "deploy": "wrangler deploy --var GIT_COMMIT:$(git describe --always --dirty --abbrev=12)",
     "deploy:check": "wrangler deploy --dry-run"
   },
   "dependencies": {

@@ -11,6 +11,9 @@ export type RuntimeEnv = { [K in keyof Env]: Env[K] extends string ? string : En
   ALLOWED_SENDERS?: string;
   TRACKED_LINK_HOSTS?: string;
   TRACKING_ORIGIN?: string;
+  /** Set by `npm run deploy` from git. Missing for a plain `wrangler deploy`. */
+  GIT_COMMIT?: string;
+  CF_VERSION_METADATA?: {id: string, tag: string, timestamp: string};
 };
 
 export function localDevelopment(request: Request, env: RuntimeEnv): boolean {

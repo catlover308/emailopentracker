@@ -102,6 +102,10 @@ claude mcp add --transport http outreach https://outreach.frc11096.org/mcp --hea
 
 A token acts as its owner: it reads the shared team records and can change only that person's conversations. Tools: `list_conversations`, `get_conversation`, `list_follow_ups`, `recent_activity`, `prepare_tracked_email`, `add_tracked_link`, `update_conversation` (sent, replied, archived, follow-up date, stop tracking), `list_do_not_contact`, `add_do_not_contact`. There is no send tool; the server returns HTML for a client to place in an email it sends some other way. Tokens cannot create tokens or reach `/api/*`. Removing a teammate deletes their tokens, and a token whose owner is no longer approved is refused. `/mcp` is outside the Access-protected `/team` path and is authenticated by the Worker.
 
+## What the labels mean
+
+The dashboard's **How tracking works** page lists every conversation status, timeline entry and confidence label, and says which ones count toward opens and clicks. The **What these mean** link beside a conversation's timeline opens it. The bottom of that page shows the running version: the git commit (stamped by `npm run deploy`), Cloudflare's version ID and when it was deployed.
+
 ## Gmail add-on installation
 
 The source is `addon/Code.gs` and `addon/appsscript.json`. The manifest requests the add-on and compose scopes, Google identity, external requests to the tracking service, `gmail.readonly` (to find sent emails and read reply headers), `gmail.compose` (to rewrite a draft for **Track this draft**), and `script.scriptapp` (for the hourly check). It uses the Gmail advanced service (enable it if Apps Script asks). It does not request `gmail.send`, `gmail.modify` or full mailbox access. `gmail.compose` could technically send a draft; the code contains no send, delete or modify call, and a test enforces that. No message content is sent to the tracking service: it receives Gmail IDs, times and the kind of thing found. The Google permission screen will now say the add-on can read email; that is what these features need.

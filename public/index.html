@@ -186,22 +186,66 @@
         <div class="guide">
           <ol class="steps">
             <li><h2>Write the email in Gmail</h2><p>Use your team account. Add the sponsor in To and leave Cc and Bcc empty. With several To recipients, signals show for the group and can’t be tied to one person.</p></li>
-            <li><h2>Open “Track sponsor email”</h2><p>It is in the compose window’s add-ons menu. Click where the link should go, type the link text and address, and press Insert link at cursor. Tick the box to add open tracking with it. Gmail closes the panel after each insert; reopen it to add another link to the same email.</p></li>
-            <li><h2>Send, then mark it sent</h2><p>Press Gmail’s Send. Then choose Mark sent here under Needs you, or in the 11096 Outreach side panel in Gmail. Requests made before that are treated as your own draft previews and are not counted.</p></li>
-            <li><h2>Record what happens next</h2><p>The add-on can’t read your mailbox. When a sponsor replies, choose Got a reply. Set a follow-up date to bring a quiet conversation back to the top of this page.</p></li>
+            <li><h2>Track the draft</h2><p>Close the draft so Gmail saves it, open 11096 Outreach in the Gmail side panel and press Track this draft. Links to approved sites become tracked links and open tracking is added. To add items one at a time instead, use Track sponsor email in the compose window’s add-ons menu.</p></li>
+            <li><h2>Send it</h2><p>Open the draft and press Gmail’s Send. The add-on finds it in your Sent mail and marks it sent, within the hour or as soon as you open its side panel. Mark sent is only needed if that doesn’t happen.</p></li>
+            <li><h2>Let replies come in</h2><p>The add-on reads the headers of replies in that thread, not their text. A reply marks the conversation replied; out-of-office messages and bounces are logged separately. Set a follow-up date to bring a quiet conversation back to the top of this page.</p></li>
           </ol>
           <aside class="guide-notes">
             <h2>What a signal means</h2>
             <dl>
               <dt><i class="mark open"></i>Open signal</dt><dd>The tracking image was requested. Gmail and Apple Mail fetch images through their own proxies, and blocked images produce nothing.</dd>
-              <dt><i class="mark click"></i>Link signal</dt><dd>A tracked link was requested. Known security scanners are separated out.</dd>
+              <dt><i class="mark click"></i>Link signal</dt><dd>A tracked link was requested. Security scanners and other automation are separated out, with the reason shown.</dd>
             </dl>
+            <p><a class="text-link" href="#/setup/labels">Every status and label</a></p>
             <h2>What is stored</h2>
-            <p>Sender, recipient, company, your label, link addresses, timestamps and follow-up state, for <span id="retention-days">180</span> days. No message bodies, IP addresses, browser details or mailbox passwords. The do-not-contact list is kept.</p>
+            <p>Sender, recipient, company, your label, link addresses, timestamps, the Gmail thread ID and follow-up state, for <span id="retention-days">180</span> days. No message bodies, IP addresses, browser details or mailbox passwords. The do-not-contact list is kept.</p>
             <h2>Where links point</h2>
             <p>New links and images use <span class="mono" id="tracking-host">sponsor.frc11096.org</span>. Links in emails sent earlier keep working.</p>
           </aside>
         </div>
+        <section class="labels" id="labels" aria-labelledby="labels-title">
+          <h2 id="labels-title">What the labels mean</h2>
+          <div class="label-groups">
+            <div>
+              <h3>Conversation status</h3>
+              <dl class="label-list">
+                <dt><span class="pill prepared">Not sent yet</span></dt><dd>Tracking is in the email, but it hasn’t shown up as sent. Opens and clicks don’t count yet. They’re held, and counted after all if Gmail shows the email had already gone out by then.</dd>
+                <dt><span class="pill active">Sent</span></dt><dd>The email went out: the add-on found it in Sent, or someone pressed Mark sent. Opens and clicks count from here.</dd>
+                <dt><span class="pill replied">Replied</span></dt><dd>The sponsor wrote back: the add-on found the reply, or someone pressed Got a reply. Automatic replies don’t move a conversation here.</dd>
+                <dt><span class="pill archived">Archived</span></dt><dd>Closed for good. Tracking stops and it can’t be reopened. Its links keep working for anyone who clicks them.</dd>
+                <dt><span class="pill suppressed">Do not contact</span></dt><dd>The address is on the do-not-contact list: it bounced, opted out, or someone added it. Tracking is off for it.</dd>
+              </dl>
+            </div>
+            <div>
+              <h3>Timeline entries</h3>
+              <dl class="label-list">
+                <dt>Open signal</dt><dd>The invisible image loaded: someone, or something, displayed the email.</dd>
+                <dt>Link signal</dt><dd>A tracked link was clicked.</dd>
+                <dt>Sent, Marked sent</dt><dd>Sent was found in Gmail. Marked sent was pressed by hand.</dd>
+                <dt>Reply recorded</dt><dd>A reply, found in Gmail or recorded by hand.</dd>
+                <dt>Automatic reply</dt><dd>An out-of-office or other auto-response. Logged, but not a reply.</dd>
+                <dt>Bounced</dt><dd>The email couldn’t be delivered. The address went on the do-not-contact list.</dd>
+                <dt>Delivery delayed</dt><dd>Gmail is still trying to deliver it. Only logged.</dd>
+                <dt>Archived</dt><dd>The conversation was closed.</dd>
+                <dt>Delivered, Accepted, Rejected, Spam complaint, Unsubscribed</dt><dd>Only for email sent through SMTP2GO, which reports these itself.</dd>
+              </dl>
+            </div>
+            <div>
+              <h3>Under each entry</h3>
+              <dl class="label-list">
+                <dt>No label</dt><dd><b>Counted.</b> A normal request from a mail app or browser. Most likely a person, not proof of one.</dd>
+                <dt>Through a mail image proxy</dt><dd><b>Counted.</b> Gmail or Yahoo loaded the image for the reader. Usually a real open, but it hides who and how often.</dd>
+                <dt>Reported by SMTP2GO</dt><dd><b>Counted.</b> SMTP2GO reported it.</dd>
+                <dt>Automated, not counted</dt><dd>Judged to be a machine, with the reason beside it: a security scanner, Apple Mail loading images on delivery, a server network, every link fetched within seconds, or the first 3 minutes after sending.</dd>
+                <dt>Before it was sent, not counted</dt><dd>Came in while the email was a draft, or before sending was detected.</dd>
+                <dt>Found in Gmail</dt><dd>The add-on saw it in your Gmail: sent, a reply, an automatic reply or a bounce.</dd>
+                <dt>Recorded by the sender</dt><dd>Someone pressed a button: Mark sent, Got a reply or Archive.</dd>
+              </dl>
+              <p class="label-note">A counted open still isn’t proof someone read the email. Blocked images hide real opens and proxies stand in for people, so treat the numbers as hints.</p>
+            </div>
+          </div>
+        </section>
+        <p class="build" id="build-info"></p>
       </section>
     </main>
   </div>

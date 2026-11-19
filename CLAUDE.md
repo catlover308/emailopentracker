@@ -20,6 +20,7 @@ npm run check        # tsc
 npm test             # builds dist/worker.js, runs all tests
 npm run db:local     # apply migrations to the local D1
 npm run dev          # http://127.0.0.1:8787, signed in as a local owner
+npm run deploy       # wrangler deploy, stamping the git commit shown in the dashboard
 npm run deploy:check # wrangler dry run
 ```
 
@@ -27,7 +28,7 @@ npm run deploy:check # wrangler dry run
 
 1. `npm run check && npm test`
 2. `npx wrangler d1 migrations apply DB --remote` (always before the Worker that needs them)
-3. `npx wrangler deploy`
+3. `npm run deploy` (not bare `wrangler deploy`: it passes `GIT_COMMIT`, shown with Cloudflare's version ID and upload time at the bottom of How tracking works)
 4. From outside: `/health` is 200, `/api/me` is 401, `/team/` redirects to the Access login, `https://sponsor.frc11096.org/` still serves the sponsor site.
 
 New test files must add each new migration to the migration list in `tests/*.test.mjs`.

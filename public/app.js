@@ -57,6 +57,16 @@ function ask(text, ok = 'Confirm') {
     $('#confirm-cancel').focus();
   });
 }
+// Which code is running: the git commit stamped in by npm run deploy, and
+// Cloudflare's version ID and upload time.
+function buildText(build) {
+  if (!build || (!build.commit && !build.version)) return 'Version details are not available for this deployment.';
+  const parts = [];
+  if (build.commit) parts.push(`Commit ${build.commit}`);
+  if (build.deployedAt) parts.push(`deployed ${dateTime(new Date(build.deployedAt).getTime())}`);
+  if (build.version) parts.push(`version ${build.version.slice(0, 8)}`);
+  return parts.join(' · ');
+}
 function showError(error) { $('#error').textContent = error.message; $('#error').hidden = false; }
 function toast(text) { clearTimeout(toastTimer); $('#toast').textContent = text; $('#toast').hidden = false; toastTimer = setTimeout(() => $('#toast').hidden = true, 5000); }
 
@@ -225,7 +235,13 @@ async function setView(view) {
     if (view === 'assistants') await loadTokens();
   } catch (error) { showError(error); }
 }
-const route = () => setView(location.hash.replace(/^#\/?/, '') || 'overview');
+// A second path segment names a section to scroll to, as in #/setup/labels.
+async function route() {
+  const [view, section] = location.hash.replace(/^#\/?/, '').split('/');
+  if ($('#detail-dialog').open) $('#detail-dialog').close();
+  await setView(view || 'overview');
+  if (section) document.getElementById(section)?.scrollIntoView();
+}
 function closeMenu() { $('#sidebar').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); }
 
 /* ---------- Lists on the other views ---------- */
@@ -347,7 +363,7 @@ async function showDetail(id) {
         <input id="followup-date" type="datetime-local" value="${local}" aria-label="Follow-up date and time"><button class="button" id="save-followup">Set date</button>${m.follow_up_at ? '<button class="text-button" data-followup="clear">Clear</button>' : ''}</div>` : ''}
       <h3>Tracked links</h3>
       ${result.links.length ? `<table class="kv"><tbody>${result.links.map(l => `<tr><td>${escape(l.label)}<small>${escape(l.destination)}</small></td><td class="num">${plural(l.clicks, 'signal')}</td></tr>`).join('')}</tbody></table>` : '<p class="detail-note">No tracked links in this email.</p>'}
-      <h3>Timeline</h3>
+      <h3>Timeline <a class="text-link label-help" href="#/setup/labels">What these mean</a></h3>
       <ul class="timeline">${result.events.length ? result.events.map(e => {
         const mark = e.kind === 'open' || e.kind === 'click' ? e.kind : 'manual';
         const sub = [CONFIDENCE[e.confidence], e.link_id ? (linkNames[e.link_id] || 'Link no longer available') : '', e.confidence === 'manual' ? '' : e.detail].filter(Boolean).join(' · ');
@@ -516,6 +532,7 @@ try {
   $('#team-nav').hidden = $('#settings-nav').hidden = !state.user.admin;
   if (state.user.retentionDays) $('#retention-days').textContent = state.user.retentionDays;
   if (state.user.trackingOrigin) $('#tracking-host').textContent = new URL(state.user.trackingOrigin).host;
+  $('#build-info').textContent = buildText(state.user.build);
   await route();
   await refresh();
 } catch (error) { showError(error); $('#account-name').textContent = 'Sign-in required'; }
